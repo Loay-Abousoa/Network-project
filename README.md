@@ -4,11 +4,12 @@ A chat app that works on a local Wi-Fi network. The laptop runs the server and t
 
 ## Team
 
-| Name:id:Part 
-| Loay Abouosa:64-6324:Server (connections, sending messages to the right phone, disconnects, stats page) 
-| Mohamed Ayman::Protocols 
-| Mohab Bassem::Phone app / UI 
-| Nour EL Sayes::Extra features 
+| Name | ID | Part |
+| --- | --- | --- |
+| Loay Abouosa | 64-6324 | Server (connections, sending messages to the right phone, disconnects, stats page) |
+| Mohamed Ayman | | Protocols |
+| Mohab Bassem | | Phone app / UI |
+| Nour EL Sayes | | Extra features |
 
 ## Files
 
