@@ -4,12 +4,18 @@ const path = require('path');
 const { WebSocketServer } = require('ws');
 const connections = require('./connections');
 const { startCheck } = require('./checkIfConnected');
+const stats = require('./stats');
 
 const PORT = 3000;
 const app = express();
 
 // Send the phones the page inside the "public" folder
 app.use(express.static(path.join(__dirname, 'public')));
+
+// The stats page asks this address for the latest numbers every second
+app.get('/api/stats', (req, res) => {
+  res.json(stats.getStats(connections.count()));
+});
 
 // One server for both the web page and the live connections
 const server = http.createServer(app);
@@ -27,7 +33,7 @@ wss.on('connection', (socket) => {
     try {
       msg = JSON.parse(data);
     } catch {
-      return; // ignore broken messages instead of crashing
+      return; // ignore broken messages 
     }
 
     // First message from a phone says who it is
@@ -40,6 +46,7 @@ wss.on('connection', (socket) => {
 
     // A chat message: deliver it ONLY to the person it is for
     if (msg.type === 'MSG' && name) {
+      stats.countMessage(data.length); // count for the stats page
       const delivered = connections.sendTo(msg.to, {
         type: 'MSG',
         from: name,

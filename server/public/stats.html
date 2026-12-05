@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Server stats</title>
+</head>
+<body style="font-family: sans-serif; padding: 16px;">
+  <h2>Server stats (live)</h2>
+
+  <table border="1" cellpadding="8" style="border-collapse: collapse;">
+    <tr><td>Phones connected</td><td id="phones">-</td></tr>
+    <tr><td>Messages per second</td><td id="mps">-</td></tr>
+    <tr><td>Bytes per second</td><td id="bps">-</td></tr>
+    <tr><td>Total messages</td><td id="total">-</td></tr>
+  </table>
+
+  <p style="color: gray;">Messages and bytes per second are averaged over the last 10 seconds.</p>
+
+  <script>
+    // Ask the server for the latest numbers and show them
+    async function update() {
+      try {
+        const res = await fetch('/api/stats');
+        const s = await res.json();
+        document.getElementById('phones').textContent = s.phonesConnected;
+        document.getElementById('mps').textContent = s.messagesPerSecond;
+        document.getElementById('bps').textContent = s.bytesPerSecond;
+        document.getElementById('total').textContent = s.totalMessages;
+      } catch {
+        document.getElementById('phones').textContent = 'server not reachable';
+      }
+    }
+
+    update();
+    setInterval(update, 1000); // refresh the numbers every second, no reload needed
+  </script>
+</body>
+</html>
