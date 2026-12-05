@@ -27,33 +27,53 @@ server/
 
 ## How to run
 
-You need Node.js installed on the laptop, and the laptop and phones need to be on the same Wi-Fi.
+### First time only
 
-1. Go to the server folder and install the packages (only the first time):
+1. Install Node.js from nodejs.org.
+
+2. Download the project:
 ```
-cd server
+git clone https://github.com/Loay-Abousoa/Network-project.git
+```
+
+3. Go into the server folder:
+```
+cd Network-project\server
+```
+
+4. Install the packages:
+```
 npm install
 ```
-(If PowerShell blocks npm, use `npm.cmd install`)
+Wait until it says "added ... packages".
+If you get an error, type `npm.cmd install` instead.
+
+### Every time
+
+1. Open PowerShell and go to the server folder:
+```
+cd Network-project\server
+```
 
 2. Start the server:
 ```
 node index.js
 ```
-You should see "Server running on port 3000". Don't close this window.
+Leave this window open.
 
-3. Get the laptop's IP address:
+3. Open a new PowerShell window and get the laptop's IP:
 ```
 ipconfig | findstr IPv4
 ```
 
-4. On the phones open `http://<laptop IP>:3000` (for example http://192.168.1.4:3000)
+4. On each phone (same Wi-Fi as the laptop), open:
+`http://<laptop IP>:3000`
+For example: http://192.168.1.4:3000
 
 Stats page: `http://<laptop IP>:3000/stats.html`
 Latency test: `http://<laptop IP>:3000/latency.html`
 
-If the phone can't open the page, allow Node.js in Windows Firewall (private networks). Some hotspots also block devices from talking to each other, so try a different network.
-
+If the phone can't open the page, allow Node.js in Windows Firewall.
 ## Message types
 
 | Type | Sent by | Fields |
