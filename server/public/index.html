@@ -25,6 +25,7 @@
 
     function connect() {
       const name = document.getElementById('name').value;
+      if (!name) return;
       // Open a live connection to the laptop that sent this page
       socket = new WebSocket('ws://' + location.host);
 
@@ -44,10 +45,22 @@
         }
       };
 
+      // Lost the connection: try again in 2 seconds
       socket.onclose = () => {
-        document.getElementById('status').textContent = 'Disconnected';
+        document.getElementById('status').textContent = 'Disconnected, reconnecting...';
+        setTimeout(connect, 2000);
       };
     }
+
+    // When the phone's internet comes back (e.g. airplane mode off),
+    // drop the old connection and open a fresh one straight away
+    window.addEventListener('online', () => {
+      if (socket) {
+        socket.onclose = null; // so the old one doesn't also try to reconnect
+        socket.close();
+      }
+      connect();
+    });
 
     function sendMessage() {
       const to = document.getElementById('to').value;

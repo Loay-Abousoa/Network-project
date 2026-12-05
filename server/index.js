@@ -3,6 +3,7 @@ const http = require('http');
 const path = require('path');
 const { WebSocketServer } = require('ws');
 const connections = require('./connections');
+const { startCheck } = require('./checkIfConnected');
 
 const PORT = 3000;
 const app = express();
@@ -13,6 +14,9 @@ app.use(express.static(path.join(__dirname, 'public')));
 // One server for both the web page and the live connections
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server });
+
+// Every 5 seconds, remove phones that stopped answering
+startCheck(wss);
 
 // Runs every time a phone opens a live connection
 wss.on('connection', (socket) => {
@@ -34,7 +38,7 @@ wss.on('connection', (socket) => {
       sendOnlineList();
     }
 
-    // A chat message: deliver it only to the person it is for
+    // A chat message: deliver it ONLY to the person it is for
     if (msg.type === 'MSG' && name) {
       const delivered = connections.sendTo(msg.to, {
         type: 'MSG',
@@ -45,10 +49,10 @@ wss.on('connection', (socket) => {
     }
   });
 
-  // Runs when a phone disconnects
+  // Runs when a phone disconnects (closed tab, or cut off by the check)
   socket.on('close', () => {
     if (name) {
-      connections.remove(name);
+      connections.remove(name, socket);
       console.log(name + ' left. Online: ' + connections.count());
       sendOnlineList();
     }
