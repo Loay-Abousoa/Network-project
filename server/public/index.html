@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connection test</title>
+</head>
+<body style="font-family: sans-serif; padding: 16px;">
+  <h2>Connection test</h2>
+  <input id="name" placeholder="Your name">
+  <button onclick="connect()">Connect</button>
+  <p id="status">Not connected</p>
+  <p id="online"></p>
+
+  <script>
+    function connect() {
+      const name = document.getElementById('name').value;
+      // Open a live connection to the laptop that sent this page
+      const socket = new WebSocket('ws://' + location.host);
+
+      socket.onopen = () => {
+        document.getElementById('status').textContent = 'Connected as ' + name;
+        socket.send(JSON.stringify({ type: 'JOIN', name: name }));
+      };
+
+      socket.onmessage = (event) => {
+        const msg = JSON.parse(event.data);
+        if (msg.type === 'ONLINE') {
+          document.getElementById('online').textContent = 'Online: ' + msg.users.join(', ');
+        }
+      };
+
+      socket.onclose = () => {
+        document.getElementById('status').textContent = 'Disconnected';
+      };
+    }
+  </script>
+</body>
+</html>
