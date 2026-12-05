@@ -33,6 +33,16 @@ wss.on('connection', (socket) => {
       console.log(name + ' connected. Online: ' + connections.count());
       sendOnlineList();
     }
+
+    // A chat message: deliver it only to the person it is for
+    if (msg.type === 'MSG' && name) {
+      const delivered = connections.sendTo(msg.to, {
+        type: 'MSG',
+        from: name,
+        text: msg.text
+      });
+      console.log(name + ' -> ' + msg.to + (delivered ? ' (delivered)' : ' (not online)'));
+    }
   });
 
   // Runs when a phone disconnects
@@ -43,14 +53,14 @@ wss.on('connection', (socket) => {
       sendOnlineList();
     }
   });
+
+  // If one phone's connection has an error, ignore it so the server keeps running
+  socket.on('error', () => {});
 });
 
 // Tell every connected phone who is online
 function sendOnlineList() {
-  const msg = JSON.stringify({ type: 'ONLINE', users: connections.names() });
-  for (const socket of connections.all()) {
-    socket.send(msg);
-  }
+  connections.sendToAll({ type: 'ONLINE', users: connections.names() });
 }
 
 server.listen(PORT, '0.0.0.0', () => {

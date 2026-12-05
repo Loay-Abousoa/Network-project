@@ -6,16 +6,27 @@
 </head>
 <body style="font-family: sans-serif; padding: 16px;">
   <h2>Connection test</h2>
+
   <input id="name" placeholder="Your name">
   <button onclick="connect()">Connect</button>
   <p id="status">Not connected</p>
   <p id="online"></p>
 
+  <hr>
+
+  <input id="to" placeholder="Send to (name)">
+  <input id="text" placeholder="Message">
+  <button onclick="sendMessage()">Send</button>
+
+  <div id="log"></div>
+
   <script>
+    let socket = null;
+
     function connect() {
       const name = document.getElementById('name').value;
       // Open a live connection to the laptop that sent this page
-      const socket = new WebSocket('ws://' + location.host);
+      socket = new WebSocket('ws://' + location.host);
 
       socket.onopen = () => {
         document.getElementById('status').textContent = 'Connected as ' + name;
@@ -27,11 +38,33 @@
         if (msg.type === 'ONLINE') {
           document.getElementById('online').textContent = 'Online: ' + msg.users.join(', ');
         }
+        // A message someone sent to me
+        if (msg.type === 'MSG') {
+          addToLog(msg.from + ': ' + msg.text);
+        }
       };
 
       socket.onclose = () => {
         document.getElementById('status').textContent = 'Disconnected';
       };
+    }
+
+    function sendMessage() {
+      const to = document.getElementById('to').value;
+      const text = document.getElementById('text').value;
+      if (!socket || !text) return;
+
+      socket.send(JSON.stringify({ type: 'MSG', to: to, text: text }));
+      addToLog('You -> ' + to + ': ' + text);
+      document.getElementById('text').value = '';
+    }
+
+    // Show a line in the message list
+    // (textContent shows special characters exactly as typed)
+    function addToLog(line) {
+      const p = document.createElement('p');
+      p.textContent = line;
+      document.getElementById('log').appendChild(p);
     }
   </script>
 </body>
