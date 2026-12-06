@@ -52,7 +52,7 @@ If you get an error, type `npm.cmd install` instead.
 
 1. Open PowerShell and go to the server folder:
 ```
-cd Network-project\server
+cd $HOME\Documents\Network-project\server
 ```
 
 2. Start the server:
