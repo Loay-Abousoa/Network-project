@@ -6,6 +6,7 @@ const connections = require('./connections');
 const { startCheck } = require('./checkIfConnected');
 const stats = require('./stats');
 const messages = require('./messages');
+const httpPolling = require('./httpPolling');
 
 const PORT = 3000;
 const app = express();
@@ -13,9 +14,12 @@ const app = express();
 // Send the phones the pages inside the "public" folder
 app.use(express.static(path.join(__dirname, 'public')));
 
+// Turn on Protocol B (HTTP polling)
+httpPolling.setup(app);
+
 // The stats page asks this address for the latest numbers every second
 app.get('/api/stats', (req, res) => {
-  res.json(stats.getStats(connections.count()));
+  res.json(stats.getStats(httpPolling.allOnline().length));
 });
 
 // One server for both the web pages and the live connections
@@ -25,7 +29,7 @@ const wss = new WebSocketServer({ server });
 // Every 5 seconds, remove phones that stopped answering
 startCheck(wss);
 
-// Runs every time a phone opens a live connection
+// Protocol A: runs every time a phone opens a live connection
 wss.on('connection', (socket) => {
   let name = null;
 
@@ -86,9 +90,9 @@ wss.on('connection', (socket) => {
   socket.on('error', () => {});
 });
 
-// Tell every connected phone who is online
+// Tell every Protocol A phone who is online on either protocol
 function sendOnlineList() {
-  connections.sendToAll({ type: 'ONLINE', users: connections.names() });
+  connections.sendToAll({ type: 'ONLINE', users: httpPolling.allOnline() });
 }
 
 server.listen(PORT, '0.0.0.0', () => {

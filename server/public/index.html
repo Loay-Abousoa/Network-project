@@ -8,6 +8,11 @@
 <body style="font-family: sans-serif; padding: 16px;">
   <h2>Connection test</h2>
 
+  <select id="protocol">
+    <option value="A">Protocol A (WebSocket)</option>
+    <option value="B">Protocol B (HTTP polling)</option>
+  </select>
+  <br><br>
   <input id="name" placeholder="Your name">
   <button onclick="connect()">Connect</button>
   <p id="status">Not connected</p>
@@ -24,6 +29,7 @@
   <div id="log"></div>
 
   <script>
+    let protocol = 'A';
     let socket = null;
     let myName = '';
 
@@ -36,13 +42,26 @@
     // Messages we sent that the server hasn't confirmed yet
     const outbox = new Map();
 
+    // Used to cancel a Protocol B request that is stuck waiting
+    let pollController = null;
+
     function connect() {
       myName = document.getElementById('name').value;
       if (!myName) return;
+      protocol = document.getElementById('protocol').value;
+      if (protocol === 'A') {
+        connectA();
+      } else {
+        connectB();
+      }
+    }
+
+    // Protocol A: one live WebSocket connection, the server pushes messages to us
+    function connectA() {
       socket = new WebSocket('ws://' + location.host);
 
       socket.onopen = () => {
-        document.getElementById('status').textContent = 'Connected as ' + myName;
+        setStatus('Connected as ' + myName + ' (Protocol A)');
         socket.send(JSON.stringify({ type: 'JOIN', name: myName, lastSeq: lastSeq }));
 
         // Resend anything that wasn't confirmed before we lost the connection
@@ -53,50 +72,61 @@
 
       socket.onmessage = (event) => {
         const msg = JSON.parse(event.data);
-
-        if (msg.type === 'ONLINE') {
-          document.getElementById('online').textContent = 'Online: ' + msg.users.join(', ');
-        }
-
-        // The server confirmed it got our message
-        if (msg.type === 'ACK') {
-          outbox.delete(msg.id);
-          const line = document.getElementById('msg-' + msg.id);
-          if (line) line.textContent += ' ✓';
-        }
-
-        if (msg.type === 'MSG') {
-          if (msg.seq > lastSeq) lastSeq = msg.seq;
-          if (shown.has(msg.id)) return;
-          shown.add(msg.id);
-          if (msg.from === myName) {
-            addToLog(msg.id, 'You -> ' + msg.to + ': ' + msg.text + ' ✓');
-          } else {
-            addToLog(msg.id, msg.from + ': ' + msg.text);
-          }
-        }
+        if (msg.type === 'ONLINE') showOnline(msg.users);
+        if (msg.type === 'ACK') confirmed(msg.id);
+        if (msg.type === 'MSG') received(msg);
       };
 
       // Lost the connection: try again in 2 seconds
       socket.onclose = () => {
-        document.getElementById('status').textContent = 'Disconnected, reconnecting...';
-        setTimeout(connect, 2000);
+        setStatus('Disconnected, reconnecting...');
+        setTimeout(connectA, 2000);
       };
     }
 
-    // When the phone's internet comes back, open a fresh connection straight away
-    window.addEventListener('online', () => {
-      if (socket) {
-        socket.onclose = null;
-        socket.close();
+    // Protocol B: normal HTTP requests, we keep asking the server for new messages
+    function connectB() {
+      setStatus('Connected as ' + myName + ' (Protocol B)');
+      poll();
+    }
+
+    // Ask for new messages, the server answers when one comes (or after 25 seconds)
+    async function poll() {
+      pollController = new AbortController();
+      try {
+        const url = '/api/poll?name=' + encodeURIComponent(myName) + '&since=' + lastSeq;
+        const res = await fetch(url, { signal: pollController.signal });
+        const data = await res.json();
+        setStatus('Connected as ' + myName + ' (Protocol B)');
+        showOnline(data.users);
+        for (const msg of data.messages) received(msg);
+        poll();
+      } catch {
+        setStatus('Disconnected, retrying...');
+        setTimeout(poll, 2000);
       }
-      connect();
-    });
+    }
+
+    // Send one message with Protocol B, and keep retrying until the server confirms it
+    function sendB(msg) {
+      fetch('/api/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: myName, id: msg.id, to: msg.to, text: msg.text })
+      })
+        .then(res => res.json())
+        .then(data => confirmed(data.id))
+        .catch(() => {
+          setTimeout(() => {
+            if (outbox.has(msg.id)) sendB(msg);
+          }, 2000);
+        });
+    }
 
     function sendMessage() {
       const to = document.getElementById('to').value;
       const text = document.getElementById('text').value;
-      if (!socket || !text) return;
+      if (!myName || !text) return;
 
       // A unique id for this message, made on the phone
       const id = myName + '-' + Date.now() + '-' + Math.floor(Math.random() * 100000);
@@ -107,10 +137,54 @@
       addToLog(id, 'You -> ' + to + ': ' + text);
       document.getElementById('text').value = '';
 
-      if (socket.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify(msg));
+      if (protocol === 'A') {
+        if (socket && socket.readyState === WebSocket.OPEN) {
+          socket.send(JSON.stringify(msg));
+        }
+      } else {
+        sendB(msg);
       }
     }
+
+    // The server confirmed it got our message
+    function confirmed(id) {
+      if (!outbox.has(id)) return;
+      outbox.delete(id);
+      const line = document.getElementById('msg-' + id);
+      if (line) line.textContent += ' ✓';
+    }
+
+    // A message arrived (a new one, or one we missed while offline)
+    function received(msg) {
+      if (msg.seq > lastSeq) lastSeq = msg.seq;
+      if (shown.has(msg.id)) return;
+      shown.add(msg.id);
+      if (msg.from === myName) {
+        addToLog(msg.id, 'You -> ' + msg.to + ': ' + msg.text + ' ✓');
+      } else {
+        addToLog(msg.id, msg.from + ': ' + msg.text);
+      }
+    }
+
+    function showOnline(users) {
+      document.getElementById('online').textContent = 'Online: ' + users.join(', ');
+    }
+
+    function setStatus(text) {
+      document.getElementById('status').textContent = text;
+    }
+
+    // When the phone's internet comes back, reconnect straight away
+    window.addEventListener('online', () => {
+      if (protocol === 'A' && socket) {
+        socket.onclose = null;
+        socket.close();
+        connectA();
+      }
+      if (protocol === 'B' && pollController) {
+        pollController.abort();
+      }
+    });
 
     // Show a line in the message list, keeping new lines and special characters as typed
     function addToLog(id, line) {
