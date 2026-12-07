@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html>
 <head>
+  <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Connection test</title>
 </head>
@@ -15,33 +16,64 @@
   <hr>
 
   <input id="to" placeholder="Send to (name)">
-  <input id="text" placeholder="Message">
+  <br><br>
+  <textarea id="text" placeholder="Message" rows="3" style="width: 100%;"></textarea>
+  <br>
   <button onclick="sendMessage()">Send</button>
 
   <div id="log"></div>
 
   <script>
     let socket = null;
+    let myName = '';
+
+    // Number of the last message we got, so the server knows what we missed
+    let lastSeq = 0;
+
+    // Ids of messages already on screen, so nothing shows twice
+    const shown = new Set();
+
+    // Messages we sent that the server hasn't confirmed yet
+    const outbox = new Map();
 
     function connect() {
-      const name = document.getElementById('name').value;
-      if (!name) return;
-      // Open a live connection to the laptop that sent this page
+      myName = document.getElementById('name').value;
+      if (!myName) return;
       socket = new WebSocket('ws://' + location.host);
 
       socket.onopen = () => {
-        document.getElementById('status').textContent = 'Connected as ' + name;
-        socket.send(JSON.stringify({ type: 'JOIN', name: name }));
+        document.getElementById('status').textContent = 'Connected as ' + myName;
+        socket.send(JSON.stringify({ type: 'JOIN', name: myName, lastSeq: lastSeq }));
+
+        // Resend anything that wasn't confirmed before we lost the connection
+        for (const msg of outbox.values()) {
+          socket.send(JSON.stringify(msg));
+        }
       };
 
       socket.onmessage = (event) => {
         const msg = JSON.parse(event.data);
+
         if (msg.type === 'ONLINE') {
           document.getElementById('online').textContent = 'Online: ' + msg.users.join(', ');
         }
-        // A message someone sent to me
+
+        // The server confirmed it got our message
+        if (msg.type === 'ACK') {
+          outbox.delete(msg.id);
+          const line = document.getElementById('msg-' + msg.id);
+          if (line) line.textContent += ' ✓';
+        }
+
         if (msg.type === 'MSG') {
-          addToLog(msg.from + ': ' + msg.text);
+          if (msg.seq > lastSeq) lastSeq = msg.seq;
+          if (shown.has(msg.id)) return;
+          shown.add(msg.id);
+          if (msg.from === myName) {
+            addToLog(msg.id, 'You -> ' + msg.to + ': ' + msg.text + ' ✓');
+          } else {
+            addToLog(msg.id, msg.from + ': ' + msg.text);
+          }
         }
       };
 
@@ -52,11 +84,10 @@
       };
     }
 
-    // When the phone's internet comes back (e.g. airplane mode off),
-    // drop the old connection and open a fresh one straight away
+    // When the phone's internet comes back, open a fresh connection straight away
     window.addEventListener('online', () => {
       if (socket) {
-        socket.onclose = null; // so the old one doesn't also try to reconnect
+        socket.onclose = null;
         socket.close();
       }
       connect();
@@ -67,15 +98,25 @@
       const text = document.getElementById('text').value;
       if (!socket || !text) return;
 
-      socket.send(JSON.stringify({ type: 'MSG', to: to, text: text }));
-      addToLog('You -> ' + to + ': ' + text);
+      // A unique id for this message, made on the phone
+      const id = myName + '-' + Date.now() + '-' + Math.floor(Math.random() * 100000);
+      const msg = { type: 'MSG', id: id, to: to, text: text };
+
+      outbox.set(id, msg);
+      shown.add(id);
+      addToLog(id, 'You -> ' + to + ': ' + text);
       document.getElementById('text').value = '';
+
+      if (socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify(msg));
+      }
     }
 
-    // Show a line in the message list
-    // (textContent shows special characters exactly as typed)
-    function addToLog(line) {
+    // Show a line in the message list, keeping new lines and special characters as typed
+    function addToLog(id, line) {
       const p = document.createElement('p');
+      p.id = 'msg-' + id;
+      p.style.whiteSpace = 'pre-wrap';
       p.textContent = line;
       document.getElementById('log').appendChild(p);
     }
