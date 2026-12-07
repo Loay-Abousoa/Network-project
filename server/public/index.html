@@ -1,199 +1,224 @@
+
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Connection test</title>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Network Chat</title>
+
+    <link rel="stylesheet" href="style.css">
+    <script src="app.js" defer></script>
 </head>
-<body style="font-family: sans-serif; padding: 16px;">
-  <h2>Connection test</h2>
 
-  <select id="protocol">
-    <option value="A">Protocol A (WebSocket)</option>
-    <option value="B">Protocol B (HTTP polling)</option>
-  </select>
-  <br><br>
-  <input id="name" placeholder="Your name">
-  <button onclick="connect()">Connect</button>
-  <p id="status">Not connected</p>
-  <p id="online"></p>
+<body>
 
-  <hr>
+    <div class="app-container">
 
-  <input id="to" placeholder="Send to (name)">
-  <br><br>
-  <textarea id="text" placeholder="Message" rows="3" style="width: 100%;"></textarea>
-  <br>
-  <button onclick="sendMessage()">Send</button>
+        <!-- LOGIN SCREEN -->
+        <section id="loginView" class="login-view">
 
-  <div id="log"></div>
+            <div class="login-card">
 
-  <script>
-    let protocol = 'A';
-    let socket = null;
-    let myName = '';
+                <div class="brand-icon">N</div>
 
-    // Number of the last message we got, so the server knows what we missed
-    let lastSeq = 0;
+                <h1>Network Chat</h1>
 
-    // Ids of messages already on screen, so nothing shows twice
-    const shown = new Set();
+                <p class="login-subtitle">
+                    Real-time messaging on your local network
+                </p>
 
-    // Messages we sent that the server hasn't confirmed yet
-    const outbox = new Map();
+                <form id="loginForm">
 
-    // Used to cancel a Protocol B request that is stuck waiting
-    let pollController = null;
+                    <label for="displayName">Choose your account</label>
 
-    function connect() {
-      myName = document.getElementById('name').value;
-      if (!myName) return;
-      protocol = document.getElementById('protocol').value;
-      if (protocol === 'A') {
-        connectA();
-      } else {
-        connectB();
-      }
-    }
+                    <select id="displayName" required>
+                        <option value="">Select your name</option>
+                        <option value="Loay Abouosa">Loay Abouosa</option>
+                        <option value="Mohamed Ayman">Mohamed Ayman</option>
+                        <option value="Mohab Bassem">Mohab Bassem</option>
+                        <option value="Nour EL Sayes">Nour EL Sayes</option>
+                    </select>
 
-    // Protocol A: one live WebSocket connection, the server pushes messages to us
-    function connectA() {
-      socket = new WebSocket('ws://' + location.host);
+                    <label for="protocol">Connection Protocol</label>
 
-      socket.onopen = () => {
-        setStatus('Connected as ' + myName + ' (Protocol A)');
-        socket.send(JSON.stringify({ type: 'JOIN', name: myName, lastSeq: lastSeq }));
+                    <select id="protocol">
+                        <option value="A">Protocol A - WebSocket</option>
+                        <option value="B">Protocol B - HTTP Polling</option>
+                    </select>
 
-        // Resend anything that wasn't confirmed before we lost the connection
-        for (const msg of outbox.values()) {
-          socket.send(JSON.stringify(msg));
-        }
-      };
+                    <button type="submit" id="connectButton">
+                        Connect to Chat
+                    </button>
 
-      socket.onmessage = (event) => {
-        const msg = JSON.parse(event.data);
-        if (msg.type === 'ONLINE') showOnline(msg.users);
-        if (msg.type === 'ACK') confirmed(msg.id);
-        if (msg.type === 'MSG') received(msg);
-      };
+                    <p id="loginError" class="error-message"></p>
 
-      // Lost the connection: try again in 2 seconds
-      socket.onclose = () => {
-        setStatus('Disconnected, reconnecting...');
-        setTimeout(connectA, 2000);
-      };
-    }
+                </form>
 
-    // Protocol B: normal HTTP requests, we keep asking the server for new messages
-    function connectB() {
-      setStatus('Connected as ' + myName + ' (Protocol B)');
-      poll();
-    }
+                <p class="login-footer">
+                    All devices must use the same Wi-Fi network.
+                </p>
 
-    // Ask for new messages, the server answers when one comes (or after 25 seconds)
-    async function poll() {
-      pollController = new AbortController();
-      try {
-        const url = '/api/poll?name=' + encodeURIComponent(myName) + '&since=' + lastSeq;
-        const res = await fetch(url, { signal: pollController.signal });
-        const data = await res.json();
-        setStatus('Connected as ' + myName + ' (Protocol B)');
-        showOnline(data.users);
-        for (const msg of data.messages) received(msg);
-        poll();
-      } catch {
-        setStatus('Disconnected, retrying...');
-        setTimeout(poll, 2000);
-      }
-    }
+            </div>
 
-    // Send one message with Protocol B, and keep retrying until the server confirms it
-    function sendB(msg) {
-      fetch('/api/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: myName, id: msg.id, to: msg.to, text: msg.text })
-      })
-        .then(res => res.json())
-        .then(data => confirmed(data.id))
-        .catch(() => {
-          setTimeout(() => {
-            if (outbox.has(msg.id)) sendB(msg);
-          }, 2000);
-        });
-    }
+        </section>
 
-    function sendMessage() {
-      const to = document.getElementById('to').value;
-      const text = document.getElementById('text').value;
-      if (!myName || !text) return;
 
-      // A unique id for this message, made on the phone
-      const id = myName + '-' + Date.now() + '-' + Math.floor(Math.random() * 100000);
-      const msg = { type: 'MSG', id: id, to: to, text: text };
+        <!-- CHAT APPLICATION -->
+        <section id="chatView" class="chat-view" hidden>
 
-      outbox.set(id, msg);
-      shown.add(id);
-      addToLog(id, 'You -> ' + to + ': ' + text);
-      document.getElementById('text').value = '';
+            <!-- SIDEBAR -->
+            <aside class="sidebar">
 
-      if (protocol === 'A') {
-        if (socket && socket.readyState === WebSocket.OPEN) {
-          socket.send(JSON.stringify(msg));
-        }
-      } else {
-        sendB(msg);
-      }
-    }
+                <div class="sidebar-header">
 
-    // The server confirmed it got our message
-    function confirmed(id) {
-      if (!outbox.has(id)) return;
-      outbox.delete(id);
-      const line = document.getElementById('msg-' + id);
-      if (line) line.textContent += ' ✓';
-    }
+                    <div class="brand">
+                        <div class="brand-icon small">N</div>
 
-    // A message arrived (a new one, or one we missed while offline)
-    function received(msg) {
-      if (msg.seq > lastSeq) lastSeq = msg.seq;
-      if (shown.has(msg.id)) return;
-      shown.add(msg.id);
-      if (msg.from === myName) {
-        addToLog(msg.id, 'You -> ' + msg.to + ': ' + msg.text + ' ✓');
-      } else {
-        addToLog(msg.id, msg.from + ': ' + msg.text);
-      }
-    }
+                        <div>
+                            <h2>Network Chat</h2>
+                            <p>Local messaging</p>
+                        </div>
+                    </div>
 
-    function showOnline(users) {
-      document.getElementById('online').textContent = 'Online: ' + users.join(', ');
-    }
+                    <button id="disconnectButton"
+                            class="icon-button"
+                            title="Disconnect">
+                        ↪
+                    </button>
 
-    function setStatus(text) {
-      document.getElementById('status').textContent = text;
-    }
+                </div>
 
-    // When the phone's internet comes back, reconnect straight away
-    window.addEventListener('online', () => {
-      if (protocol === 'A' && socket) {
-        socket.onclose = null;
-        socket.close();
-        connectA();
-      }
-      if (protocol === 'B' && pollController) {
-        pollController.abort();
-      }
-    });
 
-    // Show a line in the message list, keeping new lines and special characters as typed
-    function addToLog(id, line) {
-      const p = document.createElement('p');
-      p.id = 'msg-' + id;
-      p.style.whiteSpace = 'pre-wrap';
-      p.textContent = line;
-      document.getElementById('log').appendChild(p);
-    }
-  </script>
+                <!-- CURRENT USER -->
+                <div class="profile-card">
+
+                    <div class="avatar" id="myAvatar">M</div>
+
+                    <div class="profile-info">
+                        <strong id="myName">Mohab Bassem</strong>
+                        <span id="connectionStatus">
+                            Connecting...
+                        </span>
+                    </div>
+
+                    <span id="connectionDot" class="connection-dot"></span>
+
+                </div>
+
+
+                <!-- CONTACT LIST -->
+                <div class="contacts-heading">
+                    <h3>MESSAGES</h3>
+                    <span id="onlineCount">0 online</span>
+                </div>
+
+                <div id="contactList" class="contact-list">
+                    <!-- Contacts generated by JavaScript -->
+                </div>
+
+
+                <div class="sidebar-footer">
+
+                    <span id="protocolBadge" class="protocol-badge">
+                        Protocol A
+                    </span>
+
+                    <span>Connected locally</span>
+
+                </div>
+
+            </aside>
+
+
+            <!-- CHAT AREA -->
+            <main class="chat-panel">
+
+                <!-- EMPTY CHAT -->
+                <div id="chatEmpty" class="chat-empty">
+
+                    <div class="empty-icon">N</div>
+
+                    <h2>Welcome to Network Chat</h2>
+
+                    <p>
+                        Select someone from your contacts to start
+                        a conversation.
+                    </p>
+
+                </div>
+
+
+                <!-- ACTIVE CONVERSATION -->
+                <div id="chatActive" class="chat-active" hidden>
+
+                    <!-- CHAT HEADER -->
+                    <header class="chat-header">
+
+                        <button id="backButton" class="back-button">
+                            ←
+                        </button>
+
+                        <div class="avatar" id="contactAvatar">
+                            L
+                        </div>
+
+                        <div class="chat-contact-info">
+
+                            <h2 id="chatTitle">Loay Abouosa</h2>
+
+                            <p id="chatSubtitle">
+                                Offline
+                            </p>
+
+                        </div>
+
+                    </header>
+
+
+                    <!-- MESSAGES -->
+                    <div id="messagesList"
+                         class="messages-list"
+                         role="log"
+                         aria-live="polite"
+                         aria-relevant="additions">
+
+                        <div class="messages-placeholder">
+                            No messages yet. Say hello!
+                        </div>
+
+                    </div>
+
+
+                    <!-- MESSAGE INPUT -->
+                    <form id="messageForm" class="message-form">
+
+                        <textarea
+                            id="messageInput"
+                            placeholder="Type a message..."
+                            rows="1"
+                            maxlength="4000"
+                            required>
+                        </textarea>
+
+                        <button
+                            type="submit"
+                            id="sendButton"
+                            title="Send message">
+
+                            Send
+
+                        </button>
+
+                    </form>
+
+                </div>
+
+            </main>
+
+        </section>
+
+    </div>
+
 </body>
 </html>
