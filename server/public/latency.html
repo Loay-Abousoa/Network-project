@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html>
 <head>
+  <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Latency test</title>
 </head>
@@ -8,6 +9,11 @@
   <h2>Latency test</h2>
   <p>Sends messages to yourself through the laptop and times how long each one takes to come back.</p>
 
+  <select id="protocol">
+    <option value="A">Protocol A (WebSocket)</option>
+    <option value="B">Protocol B (HTTP polling)</option>
+  </select>
+  <br><br>
   <input id="name" placeholder="Test name (e.g. test1)">
   <br><br>
   Number of messages: <input id="count" type="number" value="20" style="width: 60px;">
@@ -21,35 +27,77 @@
   <table id="results" border="1" cellpadding="6" style="border-collapse: collapse;"></table>
 
   <script>
+    let protocol = 'A';
     let socket = null;
     let name = '';
-    let waitingFor = null; // the message we're waiting to come back
-    let sentAt = 0;
     let times = [];
+    let waitingFor = null;
+    let sentAt = 0;
+
+    // A different label for every run, so old messages are never mistaken for new ones
+    let runId = '';
+
+    // Protocol B: the last message number we got, and whether the test is still going
+    let lastSeq = 0;
+    let running = false;
+    let started = false;
 
     function runTest() {
       name = document.getElementById('name').value;
       if (!name) return;
+      protocol = document.getElementById('protocol').value;
       times = [];
+      runId = 'r' + Date.now();
       document.getElementById('results').innerHTML = '<tr><th>#</th><th>Round trip (ms)</th></tr>';
       document.getElementById('summary').textContent = '';
 
-      socket = new WebSocket('ws://' + location.host);
-      socket.onopen = () => {
-        socket.send(JSON.stringify({ type: 'JOIN', name: name }));
-        sendNext();
-      };
-
-      socket.onmessage = (event) => {
-        const msg = JSON.parse(event.data);
-        // Our own message came back: stop the timer
-        if (msg.type === 'MSG' && msg.text === waitingFor) {
-          const ms = performance.now() - sentAt;
-          times.push(ms);
-          addRow(times.length, ms);
+      if (protocol === 'A') {
+        socket = new WebSocket('ws://' + location.host);
+        socket.onopen = () => {
+          socket.send(JSON.stringify({ type: 'JOIN', name: name, lastSeq: 0 }));
           sendNext();
+        };
+        socket.onmessage = (event) => {
+          const msg = JSON.parse(event.data);
+          if (msg.type === 'MSG') gotMessage(msg);
+        };
+      } else {
+        running = true;
+        started = false;
+        lastSeq = 0;
+        pollLoop();
+      }
+    }
+
+    // Protocol B: keep asking the server for new messages while the test runs
+    async function pollLoop() {
+      while (running) {
+        try {
+          const url = '/api/poll?name=' + encodeURIComponent(name) + '&since=' + lastSeq;
+          const res = await fetch(url);
+          const data = await res.json();
+          for (const msg of data.messages) {
+            if (msg.seq > lastSeq) lastSeq = msg.seq;
+            gotMessage(msg);
+          }
+          // Start sending only once we are listening
+          if (!started) {
+            started = true;
+            sendNext();
+          }
+        } catch {
+          await new Promise(r => setTimeout(r, 1000));
         }
-      };
+      }
+    }
+
+    // Our own message came back: stop the timer and send the next one
+    function gotMessage(msg) {
+      if (msg.text !== waitingFor) return;
+      const ms = performance.now() - sentAt;
+      times.push(ms);
+      addRow(times.length, ms);
+      sendNext();
     }
 
     // Send the next message (only after the last one came back)
@@ -57,17 +105,29 @@
       const count = Number(document.getElementById('count').value);
       if (times.length >= count) {
         showSummary();
-        socket.close();
+        if (socket) socket.close();
+        running = false;
         return;
       }
+
+      // A number and run label to tell the messages apart, then x's to reach the chosen size
       const size = Number(document.getElementById('size').value);
-      // a number to tell the messages apart + x's to reach the chosen size
-      const label = 'test' + (times.length + 1) + '-';
+      const label = runId + '-' + (times.length + 1) + '-';
       waitingFor = label + 'x'.repeat(Math.max(0, size - label.length));
+      const id = name + '-' + Date.now() + '-' + Math.floor(Math.random() * 100000);
 
       document.getElementById('status').textContent = 'Sending ' + (times.length + 1) + ' of ' + count + '...';
       sentAt = performance.now();
-      socket.send(JSON.stringify({ type: 'MSG', to: name, text: waitingFor }));
+
+      if (protocol === 'A') {
+        socket.send(JSON.stringify({ type: 'MSG', id: id, to: name, text: waitingFor }));
+      } else {
+        fetch('/api/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: name, id: id, to: name, text: waitingFor })
+        });
+      }
     }
 
     function addRow(n, ms) {
@@ -77,14 +137,13 @@
     }
 
     function showSummary() {
+      const sorted = [...times].sort((a, b) => a - b);
       const avg = times.reduce((a, b) => a + b, 0) / times.length;
-      const min = Math.min(...times);
-      const max = Math.max(...times);
-      document.getElementById('status').textContent = 'Done.';
+      const median = sorted[Math.floor(sorted.length / 2)];
+      document.getElementById('status').textContent = 'Done (Protocol ' + protocol + ').';
       document.getElementById('summary').textContent =
-        'Average round trip: ' + avg.toFixed(1) + ' ms | ' +
-        'Min: ' + min.toFixed(1) + ' ms | Max: ' + max.toFixed(1) + ' ms | ' +
-        'One way (about half): ' + (avg / 2).toFixed(1) + ' ms';
+        'Average: ' + avg.toFixed(1) + ' ms | Median: ' + median.toFixed(1) + ' ms | ' +
+        'Min: ' + sorted[0].toFixed(1) + ' ms | Max: ' + sorted[sorted.length - 1].toFixed(1) + ' ms';
     }
   </script>
 </body>
