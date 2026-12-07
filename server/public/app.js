@@ -558,6 +558,9 @@
 
             pollController = controller;
 
+            // Give up on a request that takes longer than the server's 25 second wait
+            const timeout = setTimeout(() => controller.abort(), 30000);
+
             try {
                 const url =
                     "/api/poll?name=" +
@@ -592,10 +595,7 @@
                     return;
                 }
 
-                if (error.name === "AbortError") {
-                    continue;
-                }
-
+                // Wait 2 seconds before asking again, so the network has time to come back
                 setConnectionStatus(false, "Disconnected - Retrying...");
 
                 console.error("Polling error:", error);
@@ -603,6 +603,8 @@
                 await sleep(2000);
 
             } finally {
+                clearTimeout(timeout);
+
                 if (pollController === controller) {
                     pollController = null;
                 }
