@@ -35,10 +35,14 @@ function saveGroup(id, from, groupId, text) {
   return store(id, { from: from, to: groupId, text: text, group: true });
 }
 
-// Get all one-to-one messages for this person after the number they already have
-// (group messages are left out here)
+// Get all messages for this person after the number they already have:
+// one-to-one messages they sent or got, and group messages from groups they are in
 function since(name, seq) {
-  return allMessages.filter(m => !m.group && m.seq > seq && (m.to === name || m.from === name));
+  return allMessages.filter(m => {
+    if (m.seq <= seq) return false;
+    if (m.group) return groups.isMember(m.to, name);
+    return m.to === name || m.from === name;
+  });
 }
 
 // Let other files know whenever a new message is saved

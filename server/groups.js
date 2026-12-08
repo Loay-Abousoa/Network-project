@@ -11,6 +11,9 @@ const maxNameLength = 40;
 const allGroups = new Map(); // group id -> group
 let lastGroupNumber = 0;
 
+// Functions to call whenever a new group is made
+const listeners = [];
+
 // Make a group. The creator is always a member.
 // Throws an Error saying what is wrong if the group is not allowed.
 function create(creator, name, members) {
@@ -44,6 +47,7 @@ function create(creator, name, members) {
     createdAt: Date.now()
   };
   allGroups.set(group.id, group);
+  for (const listener of listeners) listener(group);
   return group;
 }
 
@@ -58,4 +62,14 @@ function isMember(id, name) {
   return !!group && group.members.includes(name);
 }
 
-module.exports = { create, get, isMember };
+// Every group this person is in
+function forUser(name) {
+  return [...allGroups.values()].filter(group => group.members.includes(name));
+}
+
+// Let other files know whenever a new group is made
+function onCreate(listener) {
+  listeners.push(listener);
+}
+
+module.exports = { create, get, isMember, forUser, onCreate };

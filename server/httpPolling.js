@@ -2,6 +2,7 @@
 
 const express = require('express');
 const messages = require('./messages');
+const groups = require('./groups');
 const connections = require('./connections');
 const stats = require('./stats');
 
@@ -24,10 +25,14 @@ function allOnline() {
   return names;
 }
 
-// Answer one waiting request with this person's new messages
+// Answer one waiting request with this person's new messages and the groups they are in
 function answer(name, entry) {
   clearTimeout(entry.timer);
-  entry.res.json({ messages: messages.since(name, entry.since), users: allOnline() });
+  entry.res.json({
+    messages: messages.since(name, entry.since),
+    users: allOnline(),
+    groups: groups.forUser(name)
+  });
 }
 
 // Take a request off the waiting list
@@ -39,12 +44,30 @@ function stopWaiting(name, entry) {
   if (list.length === 0) waiting.delete(name);
 }
 
-// A new message was saved, so answer anyone waiting for it straight away
-messages.onNew((msg) => {
-  const list = waiting.get(msg.to);
+// Answer every request this person has waiting, straight away
+function wake(name) {
+  const list = waiting.get(name);
   if (!list) return;
-  waiting.delete(msg.to);
-  for (const entry of list) answer(msg.to, entry);
+  waiting.delete(name);
+  for (const entry of list) answer(name, entry);
+}
+
+// A new message was saved, so answer anyone waiting for it straight away.
+// A one-to-one message is for one person. A group message is for every member except the sender
+// (the sender already shows it and gets an ACK, the same as for one-to-one messages).
+messages.onNew((msg) => {
+  if (msg.group) {
+    for (const member of groups.get(msg.to).members) {
+      if (member !== msg.from) wake(member);
+    }
+  } else {
+    wake(msg.to);
+  }
+});
+
+// A new group was made, so every member who is waiting hears about it straight away
+groups.onCreate((group) => {
+  for (const member of group.members) wake(member);
 });
 
 function setup(app) {
@@ -56,18 +79,40 @@ function setup(app) {
     if (!name || !id) return res.status(400).json({ error: 'name and id are needed' });
     lastSeen.set(name, Date.now());
 
-    const saved = messages.save(id, name, to, text);
+    // A message to a group's id is a group message, anything else is one-to-one
+    const toGroup = !!groups.get(to);
+    let saved;
+    try {
+      saved = toGroup ? messages.saveGroup(id, name, to, text) : messages.save(id, name, to, text);
+    } catch (error) {
+      // The sender is not in that group: don't save it and don't confirm it
+      return res.status(403).json({ error: error.message });
+    }
+
     if (saved) {
       stats.countMessage(JSON.stringify(req.body).length);
       // Also deliver it right away if the receiver is on Protocol A
-      connections.sendTo(to, { type: 'MSG', ...saved });
-      console.log(name + ' -> ' + to + ' (Protocol B)');
+      // (group messages are sent to the members on Protocol A by groupDelivery.js)
+      if (!toGroup) connections.sendTo(to, { type: 'MSG', ...saved });
+      console.log(name + ' -> ' + (toGroup ? groups.get(to).name + ' (group)' : to) + ' (Protocol B)');
     } else {
       console.log('Duplicate ignored: ' + id);
     }
 
     // Confirm it (even if it was a repeat) so the phone stops resending
     res.json({ type: 'ACK', id: id });
+  });
+
+  // Make a group. groups.js checks the rules, and every member then hears about it
+  // (Protocol A members from groupDelivery.js, Protocol B members on their next poll answer).
+  app.post('/api/groups', (req, res) => {
+    const { name, groupName, members } = req.body;
+    try {
+      const group = groups.create(name, groupName, members);
+      res.json({ type: 'GROUP', group: group });
+    } catch (error) {
+      res.status(400).json({ error: error.message });
+    }
   });
 
   // Ask for new messages, and wait if there are none yet
@@ -82,8 +127,13 @@ function setup(app) {
 
     const entry = { res: res, since: since, timer: null };
 
+    // The phone can say how many groups it already knows (optional, "&groups=2").
+    // If it is in more groups than that, it hasn't heard about a new group yet.
+    const knownGroups = Number(req.query.groups);
+    const hasNewGroup = req.query.groups !== undefined && groups.forUser(name).length > knownGroups;
+
     // Something new is already there (or the phone just joined), so answer straight away
-    if (justJoined || messages.since(name, since).length > 0) {
+    if (justJoined || hasNewGroup || messages.since(name, since).length > 0) {
       return answer(name, entry);
     }
 
