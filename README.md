@@ -153,4 +153,5 @@ Protocol B: `POST /api/groups` with `groupName, members`; `POST /api/send` with 
 
 ## Report
 
-The PDF report will be added here.
+[Networks_Project_Report.pdf](Networks_Project_Report.pdf)
+
