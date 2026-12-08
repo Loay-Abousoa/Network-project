@@ -742,6 +742,217 @@ button {
 
 
 /* =========================================
+   GROUP CHAT
+========================================= */
+
+/* "+ New group" button next to the online count */
+
+.contacts-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.new-group-button {
+    min-height: 32px;
+    padding: 6px 12px;
+
+    border-radius: 9px;
+
+    background: #eff6ff;
+    color: var(--primary-dark);
+
+    font-size: 12px;
+    font-weight: 700;
+
+    transition: background 0.2s;
+}
+
+.new-group-button:hover {
+    background: #dbeafe;
+}
+
+/* "GROUPS" heading inside the contact list */
+
+.contact-section {
+    padding: 16px 12px 6px;
+
+    color: #5b6a80;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1.2px;
+}
+
+/* A group's avatar looks different from a person's */
+
+.avatar.group-avatar {
+    background: #fef3c7;
+    color: #92400e;
+}
+
+/* Name of the sender above a message in a group chat */
+
+.message-sender {
+    margin: 0 5px 4px;
+
+    color: #5b6a80;
+    font-size: 12px;
+    font-weight: 650;
+}
+
+
+/* ---------- NEW GROUP DIALOG ---------- */
+
+.dialog-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+
+    display: grid;
+    place-items: center;
+
+    padding: 20px;
+
+    background: rgba(15, 23, 42, 0.45);
+}
+
+.dialog-card {
+    width: 100%;
+    max-width: 420px;
+    max-height: 100%;
+    overflow-y: auto;
+
+    padding: 26px 24px;
+
+    display: flex;
+    flex-direction: column;
+
+    background: var(--surface);
+    border-radius: 18px;
+
+    box-shadow: 0 15px 50px rgba(15, 23, 42, 0.2);
+}
+
+.dialog-card h2 {
+    margin-bottom: 18px;
+    font-size: 20px;
+}
+
+.dialog-card label {
+    margin-bottom: 9px;
+
+    font-size: 13px;
+    font-weight: 650;
+}
+
+.dialog-hint {
+    display: block;
+    margin-top: 3px;
+
+    color: #5b6a80;
+    font-size: 12px;
+    font-weight: 400;
+}
+
+/* 16px so iPhones don't zoom the page when the box is tapped */
+
+.dialog-card input[type="text"] {
+    width: 100%;
+    height: 48px;
+    padding: 0 14px;
+
+    margin-bottom: 20px;
+
+    border: 1px solid var(--border);
+    border-radius: 10px;
+
+    background: #f8fafc;
+    color: var(--text);
+    outline: none;
+
+    font-size: 16px;
+}
+
+.dialog-card input[type="text"]:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
+}
+
+.member-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.member-option {
+    min-height: 48px;
+    margin: 0;
+    padding: 0 14px;
+
+    display: flex;
+    align-items: center;
+    gap: 12px;
+
+    border: 1px solid var(--border);
+    border-radius: 10px;
+
+    background: #f8fafc;
+
+    font-size: 14px;
+    font-weight: 500;
+}
+
+.member-option input {
+    width: 20px;
+    height: 20px;
+}
+
+.dialog-buttons {
+    margin-top: 8px;
+
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+}
+
+.dialog-buttons button {
+    min-width: 100px;
+    height: 46px;
+    padding: 0 18px;
+
+    border-radius: 11px;
+
+    font-size: 14px;
+    font-weight: 700;
+}
+
+#groupCreate {
+    background: var(--primary);
+    color: white;
+
+    transition: background 0.2s;
+}
+
+#groupCreate:hover {
+    background: var(--primary-dark);
+}
+
+#groupCreate:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.secondary-button {
+    background: #f1f5f9;
+    color: var(--text);
+}
+
+.secondary-button:hover {
+    background: #e2e8f0;
+}
+
+
+/* =========================================
    SCROLLBAR
 ========================================= */
 
