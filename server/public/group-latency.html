@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Group latency test</title>
+</head>
+<body style="font-family: sans-serif; padding: 16px;">
+  <h2>One-to-one vs group message latency</h2>
+  <p>
+    Times how long a message takes to get from the sender, through the laptop, to the people receiving it.
+    It runs a one-to-one test (1 receiver) and then a group test (2 receivers in a group of 3),
+    with the same protocol, message size and number of messages, and shows the two side by side.
+    A group message counts as arrived when its <b>last</b> receiver has it.
+  </p>
+  <p style="color: #b45309;">
+    The test logs in as <b>Loay Abouosa</b>, <b>Mohamed Ayman</b> and <b>Mohab Bassem</b> (a group needs real names).
+    Run it when no phone is using those names, and <b>restart the server afterwards</b>:
+    the test messages and its "Latency test" group stay in the server's memory.
+  </p>
+
+  <select id="protocol">
+    <option value="A">Protocol A (WebSocket)</option>
+    <option value="B">Protocol B (HTTP polling)</option>
+  </select>
+  <br><br>
+  Number of messages: <input id="count" type="number" value="20" style="width: 60px;">
+  <br><br>
+  Message size (characters): <input id="size" type="number" value="50" style="width: 60px;">
+  <br><br>
+  <button id="run" onclick="runTest()">Run test</button>
+
+  <p id="status"></p>
+  <p id="setup" style="color: #444;"></p>
+  <table id="summary" border="1" cellpadding="6" style="border-collapse: collapse;"></table>
+  <p id="ratio" style="font-weight: bold;"></p>
+  <table id="results" border="1" cellpadding="6" style="border-collapse: collapse;"></table>
+
+  <script>
+    // The three people the test uses: one sender and two receivers.
+    // A group needs at least 3 members, and the server only knows these names.
+    const SENDER = 'Loay Abouosa';
+    const RECEIVERS = ['Mohamed Ayman', 'Mohab Bassem'];
+
+    // How long to wait for a message before counting it as lost
+    const timeoutMs = 5000;
+
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+    // ---------- One "phone" on Protocol A (WebSocket) ----------
+
+    // Connects, says who it is, and calls onMessage for everything the server sends
+    function connectA(name, onMessage) {
+      return new Promise((resolve, reject) => {
+        const scheme = location.protocol === 'https:' ? 'wss://' : 'ws://';
+        const socket = new WebSocket(scheme + location.host);
+        socket.onopen = () => {
+          socket.send(JSON.stringify({ type: 'JOIN', name: name, lastSeq: 0 }));
+          resolve({
+            send: (obj) => socket.send(JSON.stringify(obj)),
+            close: () => socket.close()
+          });
+        };
+        socket.onmessage = (event) => onMessage(JSON.parse(event.data));
+        socket.onerror = () => reject(new Error('Could not connect ' + name + ' over WebSocket'));
+      });
+    }
+
+    // ---------- One "phone" on Protocol B (HTTP polling) ----------
+
+    // Keeps asking the server for new messages. Resolves once the first answer is back,
+    // so we only start sending when this phone is listening.
+    function connectB(name, onMessage) {
+      let running = true;
+      let lastSeq = 0;
+      let firstAnswer;
+      const ready = new Promise(r => { firstAnswer = r; });
+
+      (async () => {
+        while (running) {
+          try {
+            const res = await fetch('/api/poll?name=' + encodeURIComponent(name) + '&since=' + lastSeq);
+            const data = await res.json();
+            for (const msg of data.messages) {
+              if (msg.seq > lastSeq) lastSeq = msg.seq;
+              onMessage({ type: 'MSG', ...msg });
+            }
+            firstAnswer();
+          } catch {
+            await sleep(500);
+          }
+        }
+      })();
+
+      return ready.then(() => ({
+        send: null, // sending over Protocol B is a separate request, see sendB
+        close: () => { running = false; }
+      }));
+    }
+
+    function sendB(name, id, to, text) {
+      return fetch('/api/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: name, id: id, to: to, text: text })
+      });
+    }
+
+    // ---------- One test: a number of messages in one mode ----------
+
+    // mode is 'one' (sender -> 1 receiver) or 'group' (sender -> a group of 3).
+    // Returns the time in ms for each message to reach all its receivers (null = lost).
+    async function runMode(mode, protocol, count, size, runId, onProgress) {
+      const receivers = mode === 'one' ? [RECEIVERS[0]] : RECEIVERS;
+      const connect = protocol === 'A' ? connectA : connectB;
+
+      // The message we are waiting for, and who has got it so far
+      let waiting = null;
+      const gotIt = (name) => (msg) => {
+        if (msg.type !== 'MSG' || !waiting || msg.text !== waiting.text) return;
+        if (waiting.arrivals.has(name)) return;
+        waiting.arrivals.set(name, performance.now());
+        if (waiting.arrivals.size === receivers.length) waiting.done();
+      };
+
+      // Protocol A: the group id arrives in a GROUP message to the sender
+      let groupMade = null;
+      const senderHandler = (msg) => {
+        if (msg.type === 'GROUP' && groupMade) groupMade.resolve(msg.group.id);
+        if (msg.type === 'ERROR' && groupMade) groupMade.reject(new Error(msg.error));
+      };
+
+      const clients = [];
+      try {
+        const sender = await connect(SENDER, senderHandler);
+        clients.push(sender);
+        for (const name of receivers) {
+          clients.push(await connect(name, gotIt(name)));
+        }
+
+        // Where to send: the receiver's name, or a new group's id
+        let to = receivers[0];
+        if (mode === 'group') {
+          if (protocol === 'A') {
+            const made = new Promise((resolve, reject) => { groupMade = { resolve, reject }; });
+            sender.send({ type: 'CREATE_GROUP', groupName: 'Latency test', members: RECEIVERS });
+            to = await Promise.race([made, sleep(timeoutMs).then(() => { throw new Error('Group was not created'); })]);
+          } else {
+            const res = await fetch('/api/groups', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ name: SENDER, groupName: 'Latency test', members: RECEIVERS })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error);
+            to = data.group.id;
+          }
+          await sleep(300); // let every member hear about the group
+        }
+
+        const times = [];
+        // One extra message first, to warm up the connections. It is not counted.
+        for (let i = 0; i <= count; i++) {
+          // A label so messages can't be mistaken for each other, then x's up to the chosen size
+          const label = runId + '-' + mode + '-' + i + '-';
+          const text = label + 'x'.repeat(Math.max(0, size - label.length));
+          const id = SENDER + '-' + Date.now() + '-' + Math.floor(Math.random() * 100000);
+
+          waiting = { text: text, arrivals: new Map(), done: null };
+          const arrived = new Promise(r => { waiting.done = r; });
+
+          const sentAt = performance.now();
+          if (protocol === 'A') {
+            sender.send({ type: 'MSG', id: id, to: to, text: text });
+          } else {
+            sendB(SENDER, id, to, text);
+          }
+
+          const ok = await Promise.race([arrived.then(() => true), sleep(timeoutMs).then(() => false)]);
+          if (i > 0) {
+            // The message is "there" when the last receiver has it
+            times.push(ok ? Math.max(...waiting.arrivals.values()) - sentAt : null);
+            onProgress(i);
+          }
+        }
+        return times;
+      } finally {
+        for (const c of clients) c.close();
+        await sleep(300); // let the server notice the phones left
+      }
+    }
+
+    // ---------- Show the results ----------
+
+    function stats(times) {
+      const good = times.filter(t => t !== null).sort((a, b) => a - b);
+      if (good.length === 0) return null;
+      return {
+        avg: good.reduce((a, b) => a + b, 0) / good.length,
+        median: good[Math.floor(good.length / 2)],
+        min: good[0],
+        max: good[good.length - 1],
+        lost: times.length - good.length
+      };
+    }
+
+    const f = (n) => n.toFixed(1);
+
+    function showSummary(one, group) {
+      const a = stats(one), b = stats(group);
+      const cell = (s, key) => s ? (key === 'lost' ? s.lost : f(s[key])) : '-';
+      const rows = [
+        ['Receivers', '1', '2 (group of 3)'],
+        ['Messages counted', one.length, group.length],
+        ['Average (ms)', cell(a, 'avg'), cell(b, 'avg')],
+        ['Median (ms)', cell(a, 'median'), cell(b, 'median')],
+        ['Min (ms)', cell(a, 'min'), cell(b, 'min')],
+        ['Max (ms)', cell(a, 'max'), cell(b, 'max')],
+        ['Lost', cell(a, 'lost'), cell(b, 'lost')]
+      ];
+      document.getElementById('summary').innerHTML =
+        '<tr><th></th><th>One-to-one</th><th>Group</th></tr>' +
+        rows.map(r => '<tr><td>' + r[0] + '</td><td>' + r[1] + '</td><td>' + r[2] + '</td></tr>').join('');
+
+      if (a && b) {
+        document.getElementById('ratio').textContent =
+          'On average a group message took ' + f(b.avg) + ' ms, ' +
+          'a one-to-one message took ' + f(a.avg) + ' ms (' +
+          (b.avg / a.avg).toFixed(2) + 'x).';
+      }
+    }
+
+    function showRows(one, group) {
+      const rows = one.map((t, i) =>
+        '<tr><td>' + (i + 1) + '</td><td>' + (t === null ? 'lost' : f(t)) + '</td><td>' +
+        (group[i] === null || group[i] === undefined ? 'lost' : f(group[i])) + '</td></tr>');
+      document.getElementById('results').innerHTML =
+        '<tr><th>#</th><th>One-to-one (ms)</th><th>Group (ms)</th></tr>' + rows.join('');
+    }
+
+    async function runTest() {
+      const protocol = document.getElementById('protocol').value;
+      const count = Number(document.getElementById('count').value);
+      const size = Number(document.getElementById('size').value);
+      const status = document.getElementById('status');
+      const button = document.getElementById('run');
+
+      if (!(count >= 1)) { status.textContent = 'Enter a number of messages.'; return; }
+
+      button.disabled = true;
+      document.getElementById('summary').innerHTML = '';
+      document.getElementById('results').innerHTML = '';
+      document.getElementById('ratio').textContent = '';
+      document.getElementById('setup').textContent =
+        'Setup: Protocol ' + protocol + ', ' + count + ' messages of ' + size + ' characters, ' +
+        'all test phones in this one page, connecting to ' + location.host + '.';
+
+      // A different label for every run, so old messages are never mistaken for new ones
+      const runId = 'r' + Date.now();
+
+      try {
+        status.textContent = 'One-to-one test...';
+        const one = await runMode('one', protocol, count, size, runId, i => {
+          status.textContent = 'One-to-one test: ' + i + ' of ' + count;
+        });
+
+        status.textContent = 'Group test...';
+        const group = await runMode('group', protocol, count, size, runId, i => {
+          status.textContent = 'Group test: ' + i + ' of ' + count;
+        });
+
+        showSummary(one, group);
+        showRows(one, group);
+        status.textContent = 'Done (Protocol ' + protocol + '). Restart the server before using the chat.';
+      } catch (error) {
+        status.textContent = 'Test failed: ' + error.message;
+      } finally {
+        button.disabled = false;
+      }
+    }
+  </script>
+</body>
+</html>

@@ -60,7 +60,16 @@
         sendButton: document.getElementById("sendButton"),
 
         backButton: document.getElementById("backButton"),
-        disconnectButton: document.getElementById("disconnectButton")
+        disconnectButton: document.getElementById("disconnectButton"),
+
+        newGroupButton: document.getElementById("newGroupButton"),
+        groupDialog: document.getElementById("groupDialog"),
+        groupForm: document.getElementById("groupForm"),
+        groupName: document.getElementById("groupName"),
+        groupMembers: document.getElementById("groupMembers"),
+        groupError: document.getElementById("groupError"),
+        groupCancel: document.getElementById("groupCancel"),
+        groupCreate: document.getElementById("groupCreate")
     };
 
 
@@ -93,6 +102,13 @@
 
     // HTTP retry timers
     const retryTimers = new Map();
+
+    // Groups we are in: group id -> { id, name, members, createdBy }
+    // A group's id is used as the "contact" for its chat, the same way a person's name is
+    const groups = new Map();
+
+    // True after we asked for a new group, so we open it as soon as it arrives
+    let openNewGroup = false;
 
 
     // =========================================
@@ -133,6 +149,15 @@
         return onlineUsers.has(name);
     }
 
+    // Is this chat a group (and not a person)?
+    function isGroup(id) {
+        return groups.has(id);
+    }
+
+    function getFirstName(name) {
+        return name.split(" ")[0];
+    }
+
 
     // =========================================
     // 5. CONNECTION STATUS
@@ -155,6 +180,16 @@
 
     function updateChatStatus() {
         if (!activeContact) return;
+
+        // For a group, show who is in it instead of Online / Offline
+        if (isGroup(activeContact)) {
+            elements.chatSubtitle.textContent =
+                groups.get(activeContact).members
+                    .map(getFirstName)
+                    .join(", ");
+
+            return;
+        }
 
         elements.chatSubtitle.textContent =
             isOnline(activeContact) ? "Online" : "Offline";
@@ -188,6 +223,64 @@
     // 7. CONTACT LIST
     // =========================================
 
+    // Build one row of the contact list (used for people and for groups).
+    // online is true/false for a person, and null for a group (groups have no online dot).
+    function createContactItem(id, title, previewText, online) {
+        const button = document.createElement("button");
+
+        button.type = "button";
+
+        button.className = "contact-item";
+
+        if (activeContact === id) {
+            button.classList.add("active");
+        }
+
+        const avatar = document.createElement("div");
+
+        avatar.className = "avatar";
+
+        if (online === null) {
+            avatar.classList.add("group-avatar");
+        }
+
+        avatar.textContent = getInitials(title);
+
+        const info = document.createElement("div");
+
+        info.className = "contact-info";
+
+        const name = document.createElement("strong");
+
+        name.textContent = title;
+
+        const preview = document.createElement("span");
+
+        preview.textContent = previewText;
+
+        info.append(name, preview);
+
+        button.append(avatar, info);
+
+        if (online !== null) {
+            const status = document.createElement("span");
+
+            status.className = "contact-status";
+
+            if (online) {
+                status.classList.add("online");
+            }
+
+            button.appendChild(status);
+        }
+
+        button.addEventListener("click", () => {
+            openChat(id);
+        });
+
+        return button;
+    }
+
     function renderContacts() {
         elements.contactList.replaceChildren();
 
@@ -199,55 +292,45 @@
             const lastMessage =
                 conversation[conversation.length - 1];
 
-            const button = document.createElement("button");
+            const preview = lastMessage
+                ? lastMessage.text.replace(/\s+/g, " ")
+                : "Start a conversation";
 
-            button.type = "button";
+            elements.contactList.appendChild(
+                createContactItem(name, name, preview, isOnline(name))
+            );
+        });
 
-            button.className = "contact-item";
+        if (groups.size === 0) return;
 
-            if (activeContact === name) {
-                button.classList.add("active");
-            }
+        const heading = document.createElement("div");
 
-            const avatar = document.createElement("div");
+        heading.className = "contact-section";
+        heading.textContent = "GROUPS";
 
-            avatar.className = "avatar";
-            avatar.textContent = getInitials(name);
+        elements.contactList.appendChild(heading);
 
-            const info = document.createElement("div");
+        groups.forEach(group => {
+            const conversation = getConversation(group.id);
 
-            info.className = "contact-info";
+            const lastMessage =
+                conversation[conversation.length - 1];
 
-            const title = document.createElement("strong");
-
-            title.textContent = name;
-
-            const preview = document.createElement("span");
+            // In a group, say who wrote the last message
+            let preview = "No messages yet";
 
             if (lastMessage) {
-                preview.textContent =
+                const who = lastMessage.from === myName
+                    ? "You"
+                    : getFirstName(lastMessage.from);
+
+                preview = who + ": " +
                     lastMessage.text.replace(/\s+/g, " ");
-            } else {
-                preview.textContent = "Start a conversation";
             }
 
-            info.append(title, preview);
-
-            const status = document.createElement("span");
-
-            status.className = "contact-status";
-
-            if (isOnline(name)) {
-                status.classList.add("online");
-            }
-
-            button.append(avatar, info, status);
-
-            button.addEventListener("click", () => {
-                openChat(name);
-            });
-
-            elements.contactList.appendChild(button);
+            elements.contactList.appendChild(
+                createContactItem(group.id, group.name, preview, null)
+            );
         });
     }
 
@@ -257,7 +340,10 @@
     // =========================================
 
     function openChat(name) {
-        if (!USERS.includes(name) || name === myName) {
+        // "name" is a person's name, or the id of a group we are in
+        const group = groups.get(name);
+
+        if (!group && (!USERS.includes(name) || name === myName)) {
             return;
         }
 
@@ -266,9 +352,13 @@
         elements.chatEmpty.hidden = true;
         elements.chatActive.hidden = false;
 
-        elements.chatTitle.textContent = name;
+        const title = group ? group.name : name;
 
-        elements.contactAvatar.textContent = getInitials(name);
+        elements.chatTitle.textContent = title;
+
+        elements.contactAvatar.textContent = getInitials(title);
+
+        elements.contactAvatar.classList.toggle("group-avatar", !!group);
 
         elements.chatView.classList.add("mobile-chat-open");
 
@@ -355,6 +445,16 @@
                 meta.appendChild(status);
             }
 
+            // In a group, show who sent each message from someone else
+            if (isGroup(activeContact) && !outgoing) {
+                const sender = document.createElement("div");
+
+                sender.className = "message-sender";
+                sender.textContent = message.from;
+
+                row.append(sender);
+            }
+
             row.append(bubble, meta);
 
             elements.messagesList.appendChild(row);
@@ -388,19 +488,39 @@
             return;
         }
 
-        if (!USERS.includes(message.from) ||
-            !USERS.includes(message.to) ||
-            typeof message.text !== "string") {
+        // A message to a group id is a group message. It goes in that
+        // group's chat, never in a one-to-one chat.
+        const group = groups.get(message.to);
+
+        // A group message for a group we don't know about
+        // (the server always tells us about a group before its messages)
+        if (message.group === true && !group) {
             return;
         }
 
-        if (message.from !== myName && message.to !== myName) {
-            return;
+        if (group) {
+            if (!group.members.includes(myName) ||
+                !group.members.includes(message.from) ||
+                typeof message.text !== "string") {
+                return;
+            }
+        } else {
+            if (!USERS.includes(message.from) ||
+                !USERS.includes(message.to) ||
+                typeof message.text !== "string") {
+                return;
+            }
+
+            if (message.from !== myName && message.to !== myName) {
+                return;
+            }
         }
 
-        const contact = message.from === myName
-            ? message.to
-            : message.from;
+        const contact = group
+            ? group.id
+            : message.from === myName
+                ? message.to
+                : message.from;
 
         const conversation = getConversation(contact);
 
@@ -499,6 +619,19 @@
                 updateOnlineUsers(message.users);
             }
 
+            // Our groups (sent when we join) and new groups
+            if (message.type === "GROUPS") {
+                syncGroups(message.groups);
+            }
+
+            if (message.type === "GROUP") {
+                addGroup(message.group);
+            }
+
+            if (message.type === "ERROR") {
+                handleServerError(message);
+            }
+
             if (message.type === "ACK") {
                 confirmMessage(message.id);
             }
@@ -565,7 +698,10 @@
                 const url =
                     "/api/poll?name=" +
                     encodeURIComponent(myName) +
-                    "&since=" + lastSeq;
+                    "&since=" + lastSeq +
+                    // How many groups we know, so the server answers
+                    // straight away if we are in a new one
+                    "&groups=" + groups.size;
 
                 const response = await fetch(url, {
                     method: "GET",
@@ -584,6 +720,9 @@
                 setConnectionStatus(true, "Connected - HTTP Polling");
 
                 updateOnlineUsers(data.users || []);
+
+                // Groups first, so group messages below have a group to go in
+                syncGroups(data.groups);
 
                 if (Array.isArray(data.messages)) {
                     data.messages.forEach(receiveMessage);
@@ -753,6 +892,9 @@
         conversations.clear();
         shownMessages.clear();
         outbox.clear();
+        groups.clear();
+        openNewGroup = false;
+        closeGroupDialog();
 
         for (const timer of retryTimers.values()) {
             clearTimeout(timer);
@@ -825,6 +967,9 @@
         conversations.clear();
         shownMessages.clear();
         outbox.clear();
+        groups.clear();
+        openNewGroup = false;
+        closeGroupDialog();
 
         lastSeq = 0;
 
@@ -839,7 +984,180 @@
 
 
     // =========================================
-    // 18. EVENT LISTENERS
+    // 18. GROUPS
+    // =========================================
+
+    // Remember a group (a new one, or one the server tells us about)
+    function addGroup(group) {
+        if (!group ||
+            typeof group.id !== "string" ||
+            typeof group.name !== "string" ||
+            !Array.isArray(group.members)) {
+            return;
+        }
+
+        groups.set(group.id, {
+            id: group.id,
+            name: group.name,
+            members: group.members,
+            createdBy: group.createdBy
+        });
+
+        renderContacts();
+        updateChatStatus();
+
+        // A group we just made: close the dialog and open its chat
+        if (openNewGroup && group.createdBy === myName) {
+            openNewGroup = false;
+            closeGroupDialog();
+            openChat(group.id);
+        }
+    }
+
+    // The server sent the list of groups we are in: add the ones we don't have yet
+    function syncGroups(list) {
+        if (!Array.isArray(list)) return;
+
+        list.forEach(group => {
+            if (group && !groups.has(group.id)) {
+                addGroup(group);
+            }
+        });
+    }
+
+    // Protocol A: the server refused something
+    function handleServerError(message) {
+        // A chat message that was refused: the group chat only offers
+        // groups we are in, so this should not happen
+        if (message.id) {
+            console.error("Message refused:", message.error);
+            return;
+        }
+
+        // Otherwise it is the group we tried to make
+        if (!elements.groupDialog.hidden) {
+            elements.groupError.textContent =
+                message.error || "Could not create the group.";
+
+            elements.groupCreate.disabled = false;
+            openNewGroup = false;
+        }
+    }
+
+    function openGroupDialog() {
+        elements.groupName.value = "";
+        elements.groupError.textContent = "";
+        elements.groupCreate.disabled = false;
+
+        // One checkbox for each other person
+        elements.groupMembers.replaceChildren();
+
+        USERS.filter(name => name !== myName).forEach(name => {
+            const option = document.createElement("label");
+
+            option.className = "member-option";
+
+            const box = document.createElement("input");
+
+            box.type = "checkbox";
+            box.value = name;
+
+            const text = document.createElement("span");
+
+            text.textContent = name;
+
+            option.append(box, text);
+
+            elements.groupMembers.appendChild(option);
+        });
+
+        elements.groupDialog.hidden = false;
+        elements.groupName.focus();
+    }
+
+    function closeGroupDialog() {
+        elements.groupDialog.hidden = true;
+        elements.groupCreate.disabled = false;
+    }
+
+    // Ask the server to make the group the user filled in
+    async function createGroup() {
+        const groupName = elements.groupName.value.trim();
+
+        const members = [
+            ...elements.groupMembers.querySelectorAll("input:checked")
+        ].map(box => box.value);
+
+        if (!groupName) {
+            elements.groupError.textContent = "Give the group a name.";
+            return;
+        }
+
+        // The server also checks this: 3 members in total, counting us
+        if (members.length < 2) {
+            elements.groupError.textContent =
+                "Pick at least 2 people. A group needs 3 members including you.";
+            return;
+        }
+
+        elements.groupError.textContent = "";
+
+        if (protocol === "A") {
+            if (!socket || socket.readyState !== WebSocket.OPEN) {
+                elements.groupError.textContent =
+                    "Not connected. Try again when you are connected.";
+                return;
+            }
+
+            // The server answers with GROUP (we open it) or ERROR
+            elements.groupCreate.disabled = true;
+            openNewGroup = true;
+
+            socket.send(JSON.stringify({
+                type: "CREATE_GROUP",
+                groupName: groupName,
+                members: members
+            }));
+
+            return;
+        }
+
+        // Protocol B: an ordinary HTTP request
+        elements.groupCreate.disabled = true;
+
+        try {
+            const response = await fetch("/api/groups", {
+                method: "POST",
+
+                headers: {
+                    "Content-Type": "application/json"
+                },
+
+                body: JSON.stringify({
+                    name: myName,
+                    groupName: groupName,
+                    members: members
+                })
+            });
+
+            const data = await response.json();
+
+            if (!response.ok) {
+                throw new Error(data.error || "Could not create the group.");
+            }
+
+            openNewGroup = true;
+            addGroup(data.group);
+
+        } catch (error) {
+            elements.groupError.textContent = error.message;
+            elements.groupCreate.disabled = false;
+        }
+    }
+
+
+    // =========================================
+    // 19. EVENT LISTENERS
     // =========================================
 
     elements.loginForm.addEventListener("submit", event => {
@@ -858,6 +1176,28 @@
 
     elements.disconnectButton.addEventListener("click", () => {
         disconnect();
+    });
+
+    elements.newGroupButton.addEventListener("click", () => {
+        openGroupDialog();
+    });
+
+    elements.groupForm.addEventListener("submit", event => {
+        event.preventDefault();
+        createGroup();
+    });
+
+    elements.groupCancel.addEventListener("click", () => {
+        openNewGroup = false;
+        closeGroupDialog();
+    });
+
+    // Tapping the dark area around the dialog closes it too
+    elements.groupDialog.addEventListener("click", event => {
+        if (event.target === elements.groupDialog) {
+            openNewGroup = false;
+            closeGroupDialog();
+        }
     });
 
 
@@ -901,7 +1241,7 @@
 
 
     // =========================================
-    // 19. INITIAL STATE
+    // 20. INITIAL STATE
     // =========================================
 
     elements.chatView.hidden = true;

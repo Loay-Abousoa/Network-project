@@ -7,6 +7,8 @@ const { startCheck } = require('./checkIfConnected');
 const stats = require('./stats');
 const messages = require('./messages');
 const httpPolling = require('./httpPolling');
+const groups = require('./groups');
+const groupDelivery = require('./groupDelivery');
 
 const PORT = 3000;
 const app = express();
@@ -16,6 +18,9 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 // Turn on Protocol B (HTTP polling)
 httpPolling.setup(app);
+
+// Send new groups and group messages to the members on Protocol A
+groupDelivery.setup();
 
 // The stats page asks this address for the latest numbers every second
 app.get('/api/stats', (req, res) => {
@@ -49,10 +54,24 @@ wss.on('connection', (socket) => {
       console.log(name + ' connected. Online: ' + connections.count());
       sendOnlineList();
 
+      // Tell this phone which groups it is in, before the messages below that may belong to them
+      connections.sendTo(name, { type: 'GROUPS', groups: groups.forUser(name) });
+
       // Send this phone everything it missed while it was offline
+      // (one-to-one messages and messages from its groups)
       const missed = messages.since(name, msg.lastSeq || 0);
       for (const m of missed) {
         connections.sendTo(name, { type: 'MSG', ...m });
+      }
+    }
+
+    // A phone wants to make a group. groups.js checks the rules, and groupDelivery.js
+    // then tells every member (including this phone) with a GROUP message.
+    if (msg.type === 'CREATE_GROUP' && name) {
+      try {
+        groups.create(name, msg.groupName, msg.members);
+      } catch (error) {
+        connections.sendTo(name, { type: 'ERROR', error: error.message });
       }
     }
 
@@ -60,7 +79,19 @@ wss.on('connection', (socket) => {
     if (msg.type === 'MSG' && name) {
       // Old pages don't send an id, so make one for them
       const id = msg.id || (name + '-' + Date.now() + '-' + Math.random());
-      const saved = messages.save(id, name, msg.to, msg.text);
+
+      // A message to a group's id is a group message, anything else is one-to-one
+      const toGroup = !!groups.get(msg.to);
+      let saved;
+      try {
+        saved = toGroup
+          ? messages.saveGroup(id, name, msg.to, msg.text)
+          : messages.save(id, name, msg.to, msg.text);
+      } catch (error) {
+        // The sender is not in that group: don't save it and don't confirm it
+        connections.sendTo(name, { type: 'ERROR', id: id, error: error.message });
+        return;
+      }
 
       // Tell the sender we got it (even if it was a repeat) so it stops resending
       connections.sendTo(name, { type: 'ACK', id: id });
@@ -72,8 +103,13 @@ wss.on('connection', (socket) => {
       }
 
       stats.countMessage(data.length);
-      const delivered = connections.sendTo(msg.to, { type: 'MSG', ...saved });
-      console.log(name + ' -> ' + msg.to + (delivered ? ' (delivered)' : ' (saved, not online)'));
+      if (toGroup) {
+        // groupDelivery.js has already sent it to the members who are online
+        console.log(name + ' -> ' + groups.get(msg.to).name + ' (group)');
+      } else {
+        const delivered = connections.sendTo(msg.to, { type: 'MSG', ...saved });
+        console.log(name + ' -> ' + msg.to + (delivered ? ' (delivered)' : ' (saved, not online)'));
+      }
     }
   });
 
