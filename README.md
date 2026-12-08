@@ -7,7 +7,7 @@ A chat app that works on a local Wi-Fi network. The laptop runs the server and t
 | Name | ID | Part |
 | --- | --- | --- |
 | Loay Abouosa | 64-6324 | Server and protocols |
-| Mohamed Ayman |  | Group chat |
+| Mohamed Ayman | 58-3421 | Group chat |
 | Mohab Bassem | 64-19280 | Phone app / UI |
 | Nour EL Sayes | 61-3661 | Accounts and saved chat history |
 
