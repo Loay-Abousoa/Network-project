@@ -6,10 +6,10 @@ A chat app that works on a local Wi-Fi network. The laptop runs the server and t
 
 | Name | ID | Part |
 | --- | --- | --- |
-| Loay Abouosa | 64-6324 | Server (connections, sending messages to the right phone, disconnects, stats page) |
-| Mohamed Ayman | | Protocols |
+| Loay Abouosa | 64-6324 | Server and protocols |
+| Mohamed Ayman | | Group chat |
 | Mohab Bassem | | Phone app / UI |
-| Nour EL Sayes | | Extra features |
+| Nour EL Sayes | | Accounts and saved chat history |
 
 ## Files
 
