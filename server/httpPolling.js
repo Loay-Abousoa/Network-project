@@ -5,6 +5,7 @@ const messages = require('./messages');
 const groups = require('./groups');
 const connections = require('./connections');
 const stats = require('./stats');
+const auth = require('./auth');
 
 // How long the server holds an "anything new?" request before answering with nothing
 const waitMs = 25000;
@@ -31,6 +32,7 @@ function answer(name, entry) {
   entry.res.json({
     messages: messages.since(name, entry.since),
     users: allOnline(),
+    everyone: auth.allUsernames(),
     groups: groups.forUser(name)
   });
 }
@@ -75,8 +77,12 @@ function setup(app) {
 
   // Send a message
   app.post('/api/send', (req, res) => {
-    const { name, id, to, text } = req.body;
-    if (!name || !id) return res.status(400).json({ error: 'name and id are needed' });
+    const { id, to, text } = req.body;
+
+    // Who is sending: the account of the login token (or a test page's plain name)
+    const name = auth.whoIs(req.headers.authorization, req.body.name);
+    if (!name) return res.status(401).json({ error: 'Please log in again.' });
+    if (!id) return res.status(400).json({ error: 'id is needed' });
     lastSeen.set(name, Date.now());
 
     // A message to a group's id is a group message, anything else is one-to-one
@@ -106,7 +112,9 @@ function setup(app) {
   // Make a group. groups.js checks the rules, and every member then hears about it
   // (Protocol A members from groupDelivery.js, Protocol B members on their next poll answer).
   app.post('/api/groups', (req, res) => {
-    const { name, groupName, members } = req.body;
+    const { groupName, members } = req.body;
+    const name = auth.whoIs(req.headers.authorization, req.body.name);
+    if (!name) return res.status(401).json({ error: 'Please log in again.' });
     try {
       const group = groups.create(name, groupName, members);
       res.json({ type: 'GROUP', group: group });
@@ -117,9 +125,9 @@ function setup(app) {
 
   // Ask for new messages, and wait if there are none yet
   app.get('/api/poll', (req, res) => {
-    const name = req.query.name;
+    const name = auth.whoIs(req.headers.authorization, req.query.name);
     const since = Number(req.query.since) || 0;
-    if (!name) return res.status(400).json({ error: 'name is needed' });
+    if (!name) return res.status(401).json({ error: 'Please log in again.' });
 
     // A phone that just joined gets an answer straight away, so it sees who is online
     const justJoined = !allOnline().includes(name);
@@ -153,4 +161,4 @@ function setup(app) {
   });
 }
 
-module.exports = { setup, allOnline };
+module.exports = { setup, allOnline };

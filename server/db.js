@@ -1,5 +1,8 @@
+const path = require('path');
 const Database = require('better-sqlite3');
-const db = new Database('chat.db');
+
+// Keep the database next to this file, so it is the same one wherever the server is started from
+const db = new Database(path.join(__dirname, 'chat.db'));
 
 db.pragma('journal_mode = WAL');
 
@@ -37,4 +40,4 @@ CREATE INDEX IF NOT EXISTS idx_msg_sender ON messages(sender_id);
 CREATE INDEX IF NOT EXISTS idx_msg_recipient ON messages(recipient_id);
 `);
 
-module.exports = db;
+module.exports = db;

@@ -13,15 +13,11 @@
 
 (() => {
     // =========================================
-    // 1. TEAM MEMBERS
+    // 1. ACCOUNTS
     // =========================================
 
-    const USERS = [
-        "Loay Abouosa",
-        "Mohamed Ayman",
-        "Mohab Bassem",
-        "Nour EL Sayes"
-    ];
+    // Everyone who has an account (the server sends this list after we log in)
+    let USERS = [];
 
 
     // =========================================
@@ -34,6 +30,8 @@
 
         loginForm: document.getElementById("loginForm"),
         displayName: document.getElementById("displayName"),
+        password: document.getElementById("password"),
+        signupButton: document.getElementById("signupButton"),
         protocolSelect: document.getElementById("protocol"),
         loginError: document.getElementById("loginError"),
         connectButton: document.getElementById("connectButton"),
@@ -79,6 +77,9 @@
 
     let myName = "";
     let protocol = "A";
+
+    // The login token the server gave us, sent with everything so it knows who we are
+    let token = "";
 
     let socket = null;
     let pollController = null;
@@ -284,7 +285,9 @@
     function renderContacts() {
         elements.contactList.replaceChildren();
 
-        const contacts = USERS.filter(name => name !== myName);
+        // Everyone with an account, plus anyone we already have a one-to-one chat with
+        const contacts = [...new Set([...USERS, ...conversations.keys()])]
+            .filter(name => name !== myName && !groups.has(name) && !name.startsWith("group-"));
 
         contacts.forEach(name => {
             const conversation = getConversation(name);
@@ -343,7 +346,7 @@
         // "name" is a person's name, or the id of a group we are in
         const group = groups.get(name);
 
-        if (!group && (!USERS.includes(name) || name === myName)) {
+        if (!group && (name === myName || name.startsWith("group-"))) {
             return;
         }
 
@@ -505,8 +508,8 @@
                 return;
             }
         } else {
-            if (!USERS.includes(message.from) ||
-                !USERS.includes(message.to) ||
+            if (typeof message.from !== "string" ||
+                typeof message.to !== "string" ||
                 typeof message.text !== "string") {
                 return;
             }
@@ -596,7 +599,7 @@
             // messages we have already processed.
             ws.send(JSON.stringify({
                 type: "JOIN",
-                name: myName,
+                token: token,
                 lastSeq: lastSeq
             }));
 
@@ -615,7 +618,14 @@
                 return;
             }
 
+            // Our login is not valid any more: go back to the login screen
+            if (message.type === "AUTH_ERROR") {
+                logOutWithMessage("Please log in again.");
+                return;
+            }
+
             if (message.type === "ONLINE") {
+                updateEveryone(message.everyone);
                 updateOnlineUsers(message.users);
             }
 
@@ -696,17 +706,24 @@
 
             try {
                 const url =
-                    "/api/poll?name=" +
-                    encodeURIComponent(myName) +
-                    "&since=" + lastSeq +
+                    "/api/poll?since=" + lastSeq +
                     // How many groups we know, so the server answers
                     // straight away if we are in a new one
                     "&groups=" + groups.size;
 
                 const response = await fetch(url, {
                     method: "GET",
+                    headers: {
+                        "Authorization": token
+                    },
                     signal: controller.signal
                 });
+
+                // Our login is not valid any more: go back to the login screen
+                if (response.status === 401) {
+                    logOutWithMessage("Please log in again.");
+                    return;
+                }
 
                 if (!response.ok) {
                     throw new Error("Polling request failed: " +
@@ -718,6 +735,8 @@
                 if (!sessionActive || protocol !== "B") return;
 
                 setConnectionStatus(true, "Connected - HTTP Polling");
+
+                updateEveryone(data.everyone);
 
                 updateOnlineUsers(data.users || []);
 
@@ -768,16 +787,22 @@
                 method: "POST",
 
                 headers: {
-                    "Content-Type": "application/json"
+                    "Content-Type": "application/json",
+                    "Authorization": token
                 },
 
                 body: JSON.stringify({
-                    name: myName,
                     id: message.id,
                     to: message.to,
                     text: message.text
                 })
             });
+
+            // Our login is not valid any more: go back to the login screen
+            if (response.status === 401) {
+                logOutWithMessage("Please log in again.");
+                return;
+            }
 
             if (!response.ok) {
                 throw new Error("Send failed: " + response.status);
@@ -871,17 +896,96 @@
     // 16. LOGIN
     // =========================================
 
-    function login() {
-        const selectedName = elements.displayName.value;
+    // Log in, or make a new account first and then log in (isNewAccount = true)
+    async function login(isNewAccount) {
+        const username = elements.displayName.value.trim();
+        const password = elements.password.value;
 
-        if (!USERS.includes(selectedName)) {
+        if (!username || !password) {
             elements.loginError.textContent =
-                "Please select a valid team member.";
+                "Enter your username and password.";
 
             return;
         }
 
-        myName = selectedName;
+        elements.loginError.textContent = "";
+        elements.connectButton.disabled = true;
+        elements.signupButton.disabled = true;
+
+        let account;
+
+        try {
+            if (isNewAccount) {
+                await postJson("/auth/register", {
+                    username: username,
+                    password: password
+                });
+            }
+
+            account = await postJson("/auth/login", {
+                username: username,
+                password: password
+            });
+
+            // Everyone who has an account, for the contact list
+            const response = await fetch("/api/users");
+            updateEveryone(await response.json());
+
+        } catch (error) {
+            elements.loginError.textContent = error.message;
+            return;
+
+        } finally {
+            elements.connectButton.disabled = false;
+            elements.signupButton.disabled = false;
+        }
+
+        // The password is not needed any more after logging in
+        elements.password.value = "";
+
+        token = account.token;
+        startSession(account.username);
+    }
+
+    // Send JSON to the server and return its answer, or throw an Error with the server's message
+    async function postJson(url, body) {
+        let response;
+
+        try {
+            response = await fetch(url, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify(body)
+            });
+        } catch (error) {
+            throw new Error("Can't reach the server. Check the Wi-Fi.");
+        }
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            throw new Error(data.error || "Something went wrong.");
+        }
+
+        return data;
+    }
+
+    // Keep the list of everyone who has an account up to date
+    function updateEveryone(list) {
+        if (!Array.isArray(list)) return;
+
+        USERS = list.filter(name => typeof name === "string");
+
+        if (sessionActive) {
+            renderContacts();
+        }
+    }
+
+    // Start chatting after logging in
+    function startSession(username) {
+        myName = username;
         protocol = elements.protocolSelect.value;
 
         // Start a clean local session.
@@ -937,7 +1041,25 @@
     // 17. DISCONNECT
     // =========================================
 
+    // Go back to the login screen and show why
+    function logOutWithMessage(text) {
+        disconnect();
+        elements.loginError.textContent = text;
+    }
+
     function disconnect() {
+        // Tell the server this login is finished
+        if (token) {
+            fetch("/auth/logout", {
+                method: "POST",
+                headers: {
+                    "Authorization": token
+                }
+            }).catch(() => {});
+        }
+
+        token = "";
+
         sessionActive = false;
 
         clearTimeout(reconnectTimer);
@@ -976,7 +1098,7 @@
         elements.chatView.hidden = true;
         elements.loginView.hidden = false;
 
-        elements.displayName.value = "";
+        elements.password.value = "";
         elements.loginError.textContent = "";
 
         elements.chatView.classList.remove("mobile-chat-open");
@@ -1130,11 +1252,11 @@
                 method: "POST",
 
                 headers: {
-                    "Content-Type": "application/json"
+                    "Content-Type": "application/json",
+                    "Authorization": token
                 },
 
                 body: JSON.stringify({
-                    name: myName,
                     groupName: groupName,
                     members: members
                 })
@@ -1162,7 +1284,11 @@
 
     elements.loginForm.addEventListener("submit", event => {
         event.preventDefault();
-        login();
+        login(false);
+    });
+
+    elements.signupButton.addEventListener("click", () => {
+        login(true);
     });
 
     elements.messageForm.addEventListener("submit", event => {

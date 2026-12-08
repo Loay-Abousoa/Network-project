@@ -9,12 +9,30 @@ const messages = require('./messages');
 const httpPolling = require('./httpPolling');
 const groups = require('./groups');
 const groupDelivery = require('./groupDelivery');
+const auth = require('./auth');
 
 const PORT = 3000;
 const app = express();
 
 // Send the phones the pages inside the "public" folder
 app.use(express.static(path.join(__dirname, 'public')));
+
+// Read JSON bodies (sign up, log in, Protocol B)
+app.use(express.json());
+
+// Sign up, log in and log out (auth.js)
+app.use('/auth', auth.router);
+
+// Everyone who has an account, for the contact list
+app.get('/api/users', (req, res) => {
+  res.json(auth.allUsernames());
+});
+
+// A group member must have an account, or be online right now (the test pages use names without accounts)
+groups.setUserCheck(name => auth.isRegistered(name) || httpPolling.allOnline().includes(name));
+
+// When someone makes an account, update everyone's contact list
+auth.onRegister(() => sendOnlineList());
 
 // Turn on Protocol B (HTTP polling)
 httpPolling.setup(app);
@@ -47,9 +65,15 @@ wss.on('connection', (socket) => {
       return;
     }
 
-    // First message from a phone says who it is and the last message number it has
+    // First message from a phone says who it is (its login token) and the last message number it has
     if (msg.type === 'JOIN') {
-      name = msg.name;
+      const who = auth.whoIs(msg.token, msg.name);
+      if (!who) {
+        socket.send(JSON.stringify({ type: 'AUTH_ERROR', error: 'Please log in again.' }));
+        socket.close();
+        return;
+      }
+      name = who;
       connections.add(name, socket);
       console.log(name + ' connected. Online: ' + connections.count());
       sendOnlineList();
@@ -126,11 +150,21 @@ wss.on('connection', (socket) => {
   socket.on('error', () => {});
 });
 
-// Tell every Protocol A phone who is online on either protocol
+// Tell every Protocol A phone who is online on either protocol, and who has an account
 function sendOnlineList() {
-  connections.sendToAll({ type: 'ONLINE', users: httpPolling.allOnline() });
+  connections.sendToAll({ type: 'ONLINE', users: httpPolling.allOnline(), everyone: auth.allUsernames() });
 }
+
+// Protocol B phones join and leave without a WebSocket, so check every 2 s if the online list changed
+let lastOnline = '';
+setInterval(() => {
+  const now = httpPolling.allOnline().sort().join(',');
+  if (now !== lastOnline) {
+    lastOnline = now;
+    sendOnlineList();
+  }
+}, 2000);
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log('Server running on port ' + PORT);
-});
+});

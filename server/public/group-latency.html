@@ -14,9 +14,8 @@
     A group message counts as arrived when its <b>last</b> receiver has it.
   </p>
   <p style="color: #b45309;">
-    The test logs in as <b>Loay Abouosa</b>, <b>Mohamed Ayman</b> and <b>Mohab Bassem</b> (a group needs real names).
-    Run it when no phone is using those names, and <b>restart the server afterwards</b>:
-    the test messages and its "Latency test" group stay in the server's memory.
+    The test uses three names that have no accounts (<b>Latency Sender</b>, <b>Latency Receiver 1</b> and <b>Latency Receiver 2</b>),
+    so it doesn't need passwords and its messages never show up in anyone's real chats.
   </p>
 
   <select id="protocol">
@@ -38,9 +37,10 @@
 
   <script>
     // The three people the test uses: one sender and two receivers.
-    // A group needs at least 3 members, and the server only knows these names.
-    const SENDER = 'Loay Abouosa';
-    const RECEIVERS = ['Mohamed Ayman', 'Mohab Bassem'];
+    // A group needs at least 3 members. These names have no accounts, so the test
+    // doesn't need passwords and its messages don't show up in anyone's real chats.
+    const SENDER = 'Latency Sender';
+    const RECEIVERS = ['Latency Receiver 1', 'Latency Receiver 2'];
 
     // How long to wait for a message before counting it as lost
     const timeoutMs = 5000;

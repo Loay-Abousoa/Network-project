@@ -1,7 +1,28 @@
 // Keeps the chat groups: who is in each group, and the rules for making one
 
-// The four people who can use the chat (must match the list in public/app.js)
-const knownUsers = ['Loay Abouosa', 'Mohamed Ayman', 'Mohab Bassem', 'Nour EL Sayes'];
+const db = require('./db');
+
+// Groups are also saved in the database, so a restart loses nothing
+db.exec(`
+CREATE TABLE IF NOT EXISTS chat_groups (
+  id         TEXT PRIMARY KEY,
+  name       TEXT NOT NULL,
+  members    TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+`);
+
+const insertGroup = db.prepare(
+  'INSERT INTO chat_groups (id, name, members, created_by, created_at) VALUES (?, ?, ?, ?, ?)'
+);
+
+// Who can be put in a group. index.js sets this to "has an account, or is online right now".
+let isKnownUser = () => false;
+
+function setUserCheck(check) {
+  isKnownUser = check;
+}
 
 // A group needs at least this many people, counting the person who makes it
 const minMembers = 3;
@@ -10,6 +31,18 @@ const maxNameLength = 40;
 
 const allGroups = new Map(); // group id -> group
 let lastGroupNumber = 0;
+
+// When the server starts, load the groups saved before
+for (const row of db.prepare('SELECT * FROM chat_groups ORDER BY created_at').all()) {
+  allGroups.set(row.id, {
+    id: row.id,
+    name: row.name,
+    members: JSON.parse(row.members),
+    createdBy: row.created_by,
+    createdAt: row.created_at
+  });
+  lastGroupNumber = Math.max(lastGroupNumber, Number(row.id.slice('group-'.length)) || 0);
+}
 
 // Functions to call whenever a new group is made
 const listeners = [];
@@ -31,7 +64,7 @@ function create(creator, name, members) {
   // A Set removes repeated names, so the same person can't be counted twice
   const people = [...new Set([creator, ...members])];
   for (const person of people) {
-    if (!knownUsers.includes(person)) throw new Error('Unknown user: ' + person);
+    if (!isKnownUser(person)) throw new Error('Unknown user: ' + person);
   }
   if (people.length < minMembers) {
     throw new Error('A group needs at least ' + minMembers + ' different members');
@@ -46,6 +79,7 @@ function create(creator, name, members) {
     createdBy: creator,
     createdAt: Date.now()
   };
+  insertGroup.run(group.id, group.name, JSON.stringify(group.members), group.createdBy, group.createdAt);
   allGroups.set(group.id, group);
   for (const listener of listeners) listener(group);
   return group;
@@ -72,4 +106,4 @@ function onCreate(listener) {
   listeners.push(listener);
 }
 
-module.exports = { create, get, isMember, forUser, onCreate };
+module.exports = { create, get, isMember, forUser, onCreate, setUserCheck };

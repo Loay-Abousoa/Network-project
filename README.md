@@ -75,17 +75,32 @@ For example: http://192.168.1.4:3000
 
 Stats page: `http://<laptop IP>:3000/stats.html`
 Latency test: `http://<laptop IP>:3000/latency.html`
-Group latency test: `http://<laptop IP>:3000/group-latency.html` (uses real names, so restart the server afterwards)
+Group latency test: `http://<laptop IP>:3000/group-latency.html` (uses test names with no accounts)
 
 If the phone can't open the page, allow Node.js in Windows Firewall.
 ## Message types
 
 | Type | Sent by | Fields |
 | --- | --- | --- |
-| JOIN | phone | name |
+| JOIN | phone | token (from logging in), lastSeq |
 | MSG | phone | to, text |
 | MSG | server | from, text |
-| ONLINE | server | users (list of who is online) |
+| ONLINE | server | users (who is online), everyone (everyone with an account) |
+| AUTH_ERROR | server | error (the token is wrong, log in again) |
+
+## Accounts and saved messages
+
+- Sign up with a username and password, then log in. Passwords are saved hashed with bcrypt, never as plain text.
+- Logging in gives the phone a token. The phone sends it with `JOIN` (Protocol A) and in the `Authorization` header (Protocol B), so the server knows who it is.
+- Everything is saved in `chat.db` (SQLite): accounts, messages and groups. Restarting the server loses nothing, and logging in on another phone shows the old chats.
+- The contact list is everyone who has an account.
+
+| Route | What it does |
+| --- | --- |
+| `POST /auth/register` | username, password: make an account |
+| `POST /auth/login` | username, password: get a token |
+| `POST /auth/logout` | token in `Authorization`: end the login |
+| `GET /api/users` | everyone who has an account |
 
 ## Group chat
 
@@ -115,14 +130,11 @@ If the phone can't open the page, allow Node.js in Windows Firewall.
 | MSG | server | id, seq, from, to = group id, group: true, text, time |
 | ERROR | server | error (and the message id if a chat message was refused) |
 
-Protocol B: `POST /api/groups` with `name, groupName, members`; `POST /api/send` with `to` = group id; `GET /api/poll` answers include `groups`.
+Protocol B: `POST /api/groups` with `groupName, members`; `POST /api/send` with `to` = group id; `GET /api/poll` answers include `groups`.
 
 ### Known limits
 
-- Groups and their messages are only in the server's memory, so restarting the server loses them.
 - Members cannot be added or removed, and a group cannot be renamed, left or deleted.
-- The four user names are written in both `groups.js` (server) and `app.js` (phone) and must be kept the same.
-- There is no password, so anyone can pick a name and see that person's groups.
 - If the server refuses a message (sender not in the group) the phone only logs it. The app never offers a group the user is not in, so this should not happen.
 
 ### Metric 3: one-to-one vs group message latency

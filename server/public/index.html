@@ -30,15 +30,22 @@
 
                 <form id="loginForm">
 
-                    <label for="displayName">Choose your account</label>
+                    <label for="displayName">Username</label>
 
-                    <select id="displayName" required>
-                        <option value="">Select your name</option>
-                        <option value="Loay Abouosa">Loay Abouosa</option>
-                        <option value="Mohamed Ayman">Mohamed Ayman</option>
-                        <option value="Mohab Bassem">Mohab Bassem</option>
-                        <option value="Nour EL Sayes">Nour EL Sayes</option>
-                    </select>
+                    <input id="displayName"
+                           type="text"
+                           maxlength="30"
+                           autocomplete="username"
+                           autocapitalize="none"
+                           spellcheck="false"
+                           placeholder="Your username">
+
+                    <label for="password">Password</label>
+
+                    <input id="password"
+                           type="password"
+                           autocomplete="current-password"
+                           placeholder="Your password">
 
                     <label for="protocol">Connection Protocol</label>
 
@@ -48,7 +55,11 @@
                     </select>
 
                     <button type="submit" id="connectButton">
-                        Connect to Chat
+                        Log in
+                    </button>
+
+                    <button type="button" id="signupButton" class="secondary-button">
+                        Sign up
                     </button>
 
                     <p id="loginError" class="error-message"></p>
