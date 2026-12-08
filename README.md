@@ -15,14 +15,20 @@ A chat app that works on a local Wi-Fi network. The laptop runs the server and t
 
 ```
 server/
-  index.js              main server file
+  index.js              main server file (Protocol A: WebSocket)
+  httpPolling.js        Protocol B: HTTP long polling
   connections.js        keeps track of who is online and sends messages to them
   checkIfConnected.js   checks every 5 seconds if each phone is still connected
+  messages.js           saves every message and gives each one a number (seq)
+  auth.js               sign up, log in and log out
+  db.js                 opens the database (chat.db)
   stats.js              counts messages for the stats page
   groups.js             keeps the chat groups and the rules for making one
   groupDelivery.js      sends new groups and group messages to members on Protocol A
   public/
-    index.html          test page for connecting and sending messages
+    index.html          the chat app (login screen and chats)
+    app.js              everything the chat app does
+    style.css           how the chat app looks
     stats.html          live stats page
     latency.html        latency test page
     group-latency.html  one-to-one vs group latency test page
@@ -73,6 +79,8 @@ ipconfig | findstr IPv4
 `http://<laptop IP>:3000`
 For example: http://192.168.1.4:3000
 
+5. The first time, type a username and password and press **Sign up**. After that, use **Log in**.
+
 Stats page: `http://<laptop IP>:3000/stats.html`
 Latency test: `http://<laptop IP>:3000/latency.html`
 Group latency test: `http://<laptop IP>:3000/group-latency.html` (uses test names with no accounts)
@@ -83,8 +91,9 @@ If the phone can't open the page, allow Node.js in Windows Firewall.
 | Type | Sent by | Fields |
 | --- | --- | --- |
 | JOIN | phone | token (from logging in), lastSeq |
-| MSG | phone | to, text |
-| MSG | server | from, text |
+| MSG | phone | id, to, text |
+| MSG | server | id, seq, from, to, text, time |
+| ACK | server | id (the server got and saved the message) |
 | ONLINE | server | users (who is online), everyone (everyone with an account) |
 | AUTH_ERROR | server | error (the token is wrong, log in again) |
 
